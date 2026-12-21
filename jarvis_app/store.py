@@ -1,0 +1,27 @@
+"""Small JSON files in Jarvis's own folder, so that a restart loses nothing."""
+
+import json
+
+from loguru import logger
+
+from .settings import STATE
+
+
+def load(name, default):
+    try:
+        return json.loads((STATE / name).read_text())
+    except FileNotFoundError:
+        return default
+    except (OSError, ValueError) as error:
+        logger.warning(f"store  can't read {name}: {error}")
+        return default
+
+
+def save(name, data):
+    try:  # written aside and swapped in, so stopping halfway can't leave half a file
+        draft = STATE / f"{name}.new"
+        draft.touch(mode=0o600)
+        draft.write_text(json.dumps(data, indent=2))
+        draft.replace(STATE / name)
+    except OSError as error:
+        logger.warning(f"store  can't save {name}: {error}")

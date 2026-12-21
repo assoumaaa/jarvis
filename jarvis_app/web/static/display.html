@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#01050b">
+<title>Jarvis</title>
+<style>
+body {margin:0;background:radial-gradient(ellipse at center,#092536,#01050b 76%);color:#c8f2ff;font:500 14px system-ui;overflow:hidden;text-align:center;letter-spacing:.35em}
+main {height:100vh;display:grid;grid-template-rows:12vh 74vh 14vh;align-items:center}
+h1 {font-size:4vh;font-weight:300;letter-spacing:.55em;margin:0}
+canvas {width:100%;height:74vh}
+main {transition:opacity 1.2s}
+[data-mode=standby] main, [data-mode=off] main {opacity:.3}
+output {text-transform:uppercase;font-size:3vh}
+button {position:fixed;right:10px;top:8px;padding:12px 15px;border-radius:24px;border:1px solid #38708b;background:#071925;color:inherit;font:500 15px system-ui}
+:fullscreen button, button[hidden] {display:none}
+</style>
+</head>
+<body>
+<main><h1>JARVIS</h1><canvas id="hud"></canvas><output id="state">Connecting</output></main>
+<button id="expand" hidden>Full screen</button>
+<script src="hud.js"></script>
+<script src="display.js"></script>
+</body>
+</html>

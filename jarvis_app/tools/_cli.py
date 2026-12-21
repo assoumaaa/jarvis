@@ -1,0 +1,28 @@
+"""Running commands for the tools: an argument list, never a shell, with no inherited input."""
+
+import os
+import subprocess
+from typing import Annotated
+
+from pydantic import Field
+
+Args = Annotated[list[str], Field(min_length=1, max_length=32)]
+LIMIT = 3000
+
+
+def run(cmd, *, input="", cwd=None, timeout=15):
+    env = {k: os.environ[k] for k in ("HOME", "USER", "PATH", "TMPDIR", "LANG", "LOGNAME") if k in os.environ}
+    return subprocess.run(
+        cmd, input=input, env=env, cwd=cwd, timeout=timeout, check=False, capture_output=True, text=True
+    )
+
+
+def clip(text):
+    return text if len(text) <= LIMIT else text[:LIMIT] + " …(cut)"
+
+
+def output(cmd, **kwargs):
+    result = run(cmd, **kwargs)
+    if result.returncode:
+        return clip("Command failed. " + (result.stderr or result.stdout).strip())
+    return clip(result.stdout.strip() or "Done.")

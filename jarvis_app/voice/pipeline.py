@@ -1,0 +1,134 @@
+"""Jarvis's voice: one Pipecat pipeline from the microphone to the speaker.
+
+    microphone → wake gate → Transcribe → user turn → prompt → DeepSeek → Benedict → speaker → assistant turn
+
+Pipecat decides when you've finished (Silero VAD, Smart Turn, then the model's ● ◐ ○ marker), handles talking
+over Jarvis and notices when the conversation has gone quiet. This module wires Jarvis's own pieces into it.
+"""
+
+import asyncio
+import time
+
+from loguru import logger
+from pipecat.adapters.llm.schemas.tools_schema import ToolsSchema
+from pipecat.audio.turn.smart_turn.base_smart_turn import SmartTurnParams
+from pipecat.audio.turn.smart_turn.local_smart_turn_v3 import LocalSmartTurnAnalyzerV3
+from pipecat.frames.frames import TTSSpeakFrame
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.pipeline.worker import PipelineParams, PipelineWorker
+from pipecat.processors.aggregators.llm_context import LLMContext
+from pipecat.processors.aggregators.llm_response_universal import LLMContextAggregatorPair, LLMUserAggregatorParams
+from pipecat.services.openai.llm import OpenAILLMService
+from pipecat.turns.user_stop import TurnAnalyzerUserTurnStopStrategy
+from pipecat.turns.user_turn_completion import UserTurnCompletionConfig
+from pipecat.turns.user_turn_strategies import FilterIncompleteUserTurnStrategies
+
+from ..agent.prompt import Prompt, system_prompt
+from ..agent.registry import Tools
+from ..agent.runner import Runner
+from ..providers import telnyx
+from ..settings import FOLLOW_UP, HEARING_RATE, HESITATION, SPEAKING_RATE, WAITS
+from . import audio
+from .services import BenedictTTS, TranscribeSTT, voice_detector
+from .status import Status
+from .wake import Announce, Sleep, Toggle, WakeGate
+
+TIMEOUT = 25  # seconds a tool may run before the model is told it didn't finish
+REFUSED = "Telnyx is refusing my requests, sir. The account may be out of credit."
+
+
+class Voice:
+    def __init__(self, http, helper, display=None):
+        self.loop = asyncio.get_running_loop()
+        self.context = LLMContext()
+        self.runner = Runner(Tools([]))
+        self.status = Status(display)
+        self.gate = WakeGate(on_change=self.status.gate, forget=lambda: self.context.set_messages([]))
+        self.refused = 0.0
+
+        self.llm = OpenAILLMService(
+            api_key=telnyx.key() or "missing",
+            base_url=f"{telnyx.API}/ai",
+            function_call_timeout_secs=TIMEOUT,
+            settings=OpenAILLMService.Settings(
+                model=telnyx.MODEL,
+                system_instruction=system_prompt(),
+                temperature=0.2,
+                max_completion_tokens=768,
+                extra={
+                    "reasoning_effort": "none",  # without this the model reasons silently for ~1 s first
+                    "parallel_tool_calls": False,  # one a round, so the runner can cap them: it once sent ~100 at once
+                },
+            ),
+        )
+        tone = LocalSmartTurnAnalyzerV3(params=SmartTurnParams(stop_secs=HESITATION))
+        waits = UserTurnCompletionConfig(incomplete_short_timeout=WAITS[0], incomplete_long_timeout=WAITS[1])
+        user, assistant = LLMContextAggregatorPair(
+            self.context,
+            user_params=LLMUserAggregatorParams(
+                vad_analyzer=voice_detector(),
+                user_turn_strategies=FilterIncompleteUserTurnStrategies(
+                    stop=[TurnAnalyzerUserTurnStopStrategy(turn_analyzer=tone)], config=waits
+                ),
+                user_idle_timeout=FOLLOW_UP,  # after the last word from either side, back to waiting for his name
+                empty_user_turn=None,  # a cough or a sigh gets no answer
+            ),
+        )
+
+        @user.event_handler("on_user_turn_idle")
+        async def idle(_):
+            await self.gate.sleep()
+
+        pipeline = Pipeline(
+            [
+                audio.Microphone(helper, name="microphone"),
+                self.gate,
+                TranscribeSTT(),
+                user,
+                Prompt(on_request=self.runner.reset),
+                self.llm,
+                BenedictTTS(http),
+                audio.Speaker(helper, on_level=self.status.show if display else None, name="speaker"),
+                assistant,
+            ]
+        )
+        self.worker = PipelineWorker(
+            pipeline,
+            params=PipelineParams(audio_in_sample_rate=HEARING_RATE, audio_out_sample_rate=SPEAKING_RATE),
+            observers=[self.status],
+            idle_timeout_secs=None,  # Jarvis waits all day for his name
+            enable_rtvi=False,
+        )
+        self.worker.add_event_handler("on_pipeline_error", self.failed)
+
+    def use(self, functions):
+        """Give the model these tools."""
+        self.runner.tools = Tools(functions)
+        schemas = list(self.runner.tools.schemas())
+        for schema in schemas:
+            self.llm.register_function(schema.name, self.runner.call)
+        self.context.set_tools(ToolsSchema(standard_tools=schemas))
+
+    # What tools and the talk button can ask of him, from any thread.
+
+    def announce(self, text, report=False):
+        """Speak up unasked: these exact words after a chime, or a report for the model to sum up."""
+        self.send(Announce(text, report))
+
+    def sleep(self):
+        """Go back to waiting for his name."""
+        self.send(Sleep())
+
+    def toggle(self):
+        """Wake him, or cancel what he's doing."""
+        self.send(Toggle())
+
+    def send(self, frame):
+        asyncio.run_coroutine_threadsafe(self.worker.queue_frame(frame), self.loop)
+
+    async def failed(self, worker, error):
+        logger.warning(f"error  {error.error}")
+        refused = any(code in str(error.error) for code in ("401", "402", "403", "insufficient", "credit"))
+        if refused and time.monotonic() - self.refused > 60:
+            self.refused = time.monotonic()
+            await self.worker.queue_frame(TTSSpeakFrame(REFUSED, append_to_context=False))

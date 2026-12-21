@@ -1,0 +1,7 @@
+.bootstrap/
+.venv/
+.models/
+__pycache__/
+*.pyc
+.env*
+.DS_Store
