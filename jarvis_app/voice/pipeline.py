@@ -42,7 +42,7 @@ class Voice:
         self.loop = asyncio.get_running_loop()
         self.context = LLMContext()
         self.runner = Runner(Tools([]))
-        self.status = Status(display)
+        self.status = Status(display, cancel_ack=self.runner.cancel_ack)
         self.gate = WakeGate(on_change=self.status.gate, forget=lambda: self.context.set_messages([]))
         self.refused = 0.0
 

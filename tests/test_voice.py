@@ -14,14 +14,19 @@ from pipecat.audio.vad.vad_analyzer import VADState
 from pipecat.frames.frames import (
     BotStartedSpeakingFrame,
     BotStoppedSpeakingFrame,
+    FunctionCallCancelFrame,
+    FunctionCallResultFrame,
+    FunctionCallsStartedFrame,
     InputAudioRawFrame,
     InterruptionFrame,
     LLMContextFrame,
     LLMFullResponseStartFrame,
     LLMMessagesAppendFrame,
+    LLMTextFrame,
     OutputAudioRawFrame,
     TTSAudioRawFrame,
     TTSSpeakFrame,
+    TTSStartedFrame,
 )
 from pipecat.tests.utils import SleepFrame, run_test
 
@@ -112,6 +117,24 @@ class Statuses(unittest.IsolatedAsyncioTestCase):
         )
         display.update.assert_called_with("listening", 40)
 
+    async def test_acknowledgment_does_not_end_the_tool(self):
+        status = Status()
+
+        async def emit(frame):
+            await status.on_push_frame(SimpleNamespace(first_push=True, frame=frame))
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            status.gate(True)
+            await emit(FunctionCallsStartedFrame([SimpleNamespace(tool_call_id=i) for i in ("a", "b")]))
+            await emit(BotStartedSpeakingFrame())
+            self.assertEqual(status.mode, "speaking")
+            await emit(BotStoppedSpeakingFrame())
+            self.assertEqual(status.mode, "thinking")
+            await emit(FunctionCallCancelFrame("tool", "a"))
+            self.assertEqual(status.mode, "thinking")
+            await emit(FunctionCallResultFrame("tool", "b", {}, "ok"))
+            self.assertEqual(status.mode, "listening")
+
     async def test_going_to_sleep_ends_the_thinking(self):
         status = Status()
         with contextlib.redirect_stdout(io.StringIO()):
@@ -132,6 +155,50 @@ class Running(unittest.IsolatedAsyncioTestCase):
 
     def setUp(self):
         self.runner = runner.Runner(None)
+
+    async def test_one_ack_across_calls_while_waiting_for_the_model(self):
+        llm = Mock(push_frame=AsyncMock())
+        self.runner.tools = Mock(run=Mock(return_value="Result"))
+        params = SimpleNamespace(arguments={}, function_name="browser", llm=llm, result_callback=AsyncMock())
+        with patch.object(runner, "ACK_DELAY", 0.02):
+            await self.runner.call(params)
+            await self.runner.call(params)
+            await asyncio.sleep(0.05)
+        llm.push_frame.assert_awaited_once()
+        self.assertEqual(llm.push_frame.await_args.args[0].text, "One moment.")
+
+    async def test_cancel_ack_on_answer_or_interruption(self):
+        status = Status(cancel_ack=self.runner.cancel_ack)
+        for frame in (TTSStartedFrame(), InterruptionFrame()):
+            self.runner.reset()
+            await self.call(Mock(return_value="Result"))
+            task = self.runner.pending
+            with contextlib.redirect_stdout(io.StringIO()):
+                await status.on_push_frame(SimpleNamespace(first_push=True, frame=frame))
+            await asyncio.sleep(0)
+            self.assertTrue(task.cancelled())
+
+    async def test_slow_tool_gets_one_ack_and_one_direct_reply(self):
+        async def slow_tool(*args):
+            await asyncio.sleep(0.02)
+            return runner.Receipt("accepted", "Click sent.")
+
+        with patch.object(runner, "ACK_DELAY", 0), patch.object(asyncio, "to_thread", slow_tool):
+            spoken, result = await self.call(Mock())
+        self.assertEqual(spoken, ["One moment.", "Click sent."])
+        self.assertFalse(result.kwargs["properties"].run_llm)
+
+    async def test_model_time_counts_toward_ack_but_a_token_is_not_speech(self):
+        self.runner.requested -= runner.ACK_DELAY
+        llm = Mock(push_frame=AsyncMock())
+        self.runner.tools = Mock(run=Mock(return_value="A result"))
+        status = Status(cancel_ack=self.runner.cancel_ack)
+        await self.runner.call(
+            SimpleNamespace(arguments={}, function_name="test", llm=llm, result_callback=AsyncMock())
+        )
+        await status.on_push_frame(SimpleNamespace(first_push=True, frame=LLMTextFrame("The")))
+        await asyncio.sleep(0.01)
+        llm.push_frame.assert_awaited_once()
 
     async def test_expired_worker_cannot_start_another_operation(self):
         entered, release, finished = threading.Event(), threading.Event(), threading.Event()
@@ -253,6 +320,33 @@ class Benedict(unittest.IsolatedAsyncioTestCase):
             patch.object(services, "offline", return_value=(b"kokoro", 24000)),
         ):
             return [frame.audio async for frame in tts.run_tts("Evening, sir.", "context")]
+
+    async def test_reuse_only_complete_audio_with_the_current_context(self):
+        attempts = []
+
+        async def speech(http, text):
+            attempts.append(text)
+            yield b"ab"
+            if len(attempts) == 1:
+                raise httpx.ReadError("interrupted")
+            yield b"cd"
+
+        tts = services.BenedictTTS(http=None)
+        with patch.object(services.telnyx, "speech", speech):
+            for context, expected in (("first", b"ab"), ("second", b"abcd"), ("third", b"abcd")):
+                frames = [frame async for frame in tts.run_tts("Click sent.", context)]
+                self.assertEqual(b"".join(f.audio for f in frames), expected)
+                self.assertTrue(all(f.context_id == context for f in frames))
+        self.assertEqual(len(attempts), 2)
+
+    async def test_empty_or_short_stream_retries_then_uses_local_voice(self):
+        chunks = iter([b"", b"ab", b"z", b""])
+
+        async def speech(http, text):
+            yield next(chunks)
+
+        self.assertEqual(await self.say(speech), [b"ab"])
+        self.assertEqual(await self.say(speech), [b"kokoro"])
 
     async def test_odd_chunks_are_joined_into_whole_samples(self):
         async def speech(http, text):

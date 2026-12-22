@@ -4,6 +4,7 @@ import asyncio
 import functools
 import re
 import time
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from difflib import SequenceMatcher
 
@@ -107,20 +108,42 @@ class BenedictTTS(TTSService):
             push_start_frame=True, push_stop_frames=True, sample_rate=SPEAKING_RATE, settings=settings, **kwargs
         )
         self._http = http
+        # Process-local only. Keep at most 32 complete short replies, under 5 MB of PCM.
+        self._clips = OrderedDict()
 
     async def run_tts(self, text: str, context_id: str):
         logger.info(f"say    {text!r}")
+        began = time.monotonic()
+        if text in self._clips:
+            self._clips.move_to_end(text)
+            logger.info("speech cached")
+            yield TTSAudioRawFrame(self._clips[text], SPEAKING_RATE, 1, context_id=context_id)
+            return
         spoken = False
         for _ in range(2):  # Telnyx occasionally refuses one request and accepts the same one straight after
             try:
+                clip = bytearray() if len(text) <= 64 else None
                 held = b""
                 async for chunk in telnyx.speech(self._http, text):
                     held += chunk
                     cut = len(held) - len(held) % 2  # whole samples only
                     if cut:
+                        if not spoken:
+                            logger.info(f"speech first audio in {(time.monotonic() - began) * 1000:.0f} ms")
                         spoken = True
+                        if clip is not None:
+                            if len(clip) + cut <= 3 * 2 * SPEAKING_RATE:
+                                clip.extend(held[:cut])
+                            else:
+                                clip = None
                         yield TTSAudioRawFrame(held[:cut], SPEAKING_RATE, 1, context_id=context_id)
                         held = held[cut:]
+                if not spoken:
+                    continue  # Empty or truncated before the first complete PCM sample.
+                if clip and not held:
+                    self._clips[text] = bytes(clip)
+                    if len(self._clips) > 32:
+                        self._clips.popitem(last=False)
                 return
             except httpx.HTTPError as error:
                 logger.warning(f"Benedict failed: {error!r}")
