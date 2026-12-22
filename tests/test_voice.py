@@ -31,7 +31,9 @@ from pipecat.frames.frames import (
 from pipecat.tests.utils import SleepFrame, run_test
 
 from jarvis_app.agent import deadline, prompt, runner
+from jarvis_app.agent.registry import Tools
 from jarvis_app.settings import FRAME, HEARING_RATE, SPEAKING_RATE
+from jarvis_app.tools import switchbot, tv
 from jarvis_app.voice import audio, services, wake
 from jarvis_app.voice.status import Status
 
@@ -187,6 +189,37 @@ class Running(unittest.IsolatedAsyncioTestCase):
             spoken, result = await self.call(Mock())
         self.assertEqual(spoken, ["One moment.", "Click sent."])
         self.assertFalse(result.kwargs["properties"].run_llm)
+
+    async def test_ac_and_tv_use_one_call_each_and_one_confirmation(self):
+        self.runner.tools = Tools([switchbot.switchbot, tv.tv])
+        llm = Mock(push_frame=AsyncMock())
+
+        async def run(name, **args):
+            callback = AsyncMock()
+            await self.runner.call(
+                SimpleNamespace(function_name=name, arguments=args, llm=llm, result_callback=callback)
+            )
+            return callback.await_args
+
+        with (
+            patch.object(switchbot, "_press") as click,
+            patch.object(tv.store, "load", return_value={"token": "fake"}),
+            patch.object(tv.samsung, "locate", return_value="on"),
+            patch.object(tv.samsung, "power_off") as off,
+        ):
+            first = await run("switchbot", more_actions=True)
+            self.assertEqual(first.kwargs, {})
+            llm.push_frame.assert_not_awaited()
+            await run("switchbot", more_actions=True)  # an accidental repeat
+            last = await run("tv", action="off")
+            click.assert_called_once()
+            off.assert_called_once()
+            self.assertFalse(last.kwargs["properties"].run_llm)
+            llm.push_frame.assert_awaited_once()
+            self.assertEqual(llm.push_frame.await_args.args[0].text, "Click sent. TV power-off command sent.")
+            self.runner.reset()
+            await run("switchbot")
+            self.assertEqual(click.call_count, 2)
 
     async def test_model_time_counts_toward_ack_but_a_token_is_not_speech(self):
         self.runner.requested -= runner.ACK_DELAY
