@@ -177,4 +177,6 @@ macos/         the menu bar app, the call button and the audio helper (Swift)
 tests/
 ```
 
-The log is in `~/Library/Application Support/JarvisMini/voice.log`. Run the tests with `.venv/bin/python -m unittest`.
+The log is in `~/Library/Application Support/JarvisMini/voice.log`. Normal logs record timings and events,
+omitting spoken text, tool arguments and results. Older logs and framework traces with `JARVIS_DEBUG=1`
+can contain private data. Run the tests with `.venv/bin/python -m unittest`.

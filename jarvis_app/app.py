@@ -17,13 +17,14 @@ from .web.display import Display
 
 
 def start_log():
-    """Jarvis's own lines and everyone's warnings: Pipecat logs every frame at DEBUG."""
+    """Keep normal logs to timings and events. Framework debug logs can contain private data."""
     debug = bool(os.getenv("JARVIS_DEBUG"))
     logger.remove()
     logger.add(
         STATE / "voice.log",
+        diagnose=False,  # no variables in tracebacks
         level="DEBUG" if debug else "INFO",
-        filter=lambda r: debug or r["level"].no >= 30 or r["name"].startswith("jarvis_app"),
+        filter=lambda r: debug or (r["name"] or "").startswith("jarvis_app"),
         format="{time:YYYY-MM-DD HH:mm:ss} {message}",
         rotation="1 MB",
         retention=1,

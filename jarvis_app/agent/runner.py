@@ -69,9 +69,10 @@ class Runner:
             self.cancel_ack()
             raise
         except Exception as error:  # whatever went wrong, the model should know and say so
+            logger.warning(f"tool   {name} failed: {type(error).__name__}")
             result = f"Tool error: {error!r}"[:300]
         elapsed = (time.monotonic() - started) * 1000
-        logger.info(f"tool   {name} {elapsed:.0f} ms {args} -> {str(result or '')[:100]!r}")
+        logger.info(f"tool   {name} {elapsed:.0f} ms ({type(result).__name__})")
         if isinstance(result, Receipt):
             self.completed.append((name, args))
             self.replies.append(result.spoken)

@@ -81,7 +81,7 @@ class TranscribeSTT(SegmentedSTTService):
         began = time.monotonic()
         text = await transcribed(audio)
         length, took = len(audio) / (2 * HEARING_RATE), (time.monotonic() - began) * 1000
-        logger.info(f"heard  {length:4.1f} s | in {took:.0f} ms | {text!r}")
+        logger.info(f"heard  {length:4.1f} s | in {took:.0f} ms")
         if text:
             yield TranscriptionFrame(text, self._user_id, time_now_iso8601())
 
@@ -112,7 +112,6 @@ class BenedictTTS(TTSService):
         self._clips = OrderedDict()
 
     async def run_tts(self, text: str, context_id: str):
-        logger.info(f"say    {text!r}")
         began = time.monotonic()
         if text in self._clips:
             self._clips.move_to_end(text)

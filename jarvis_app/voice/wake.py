@@ -116,7 +116,7 @@ class WakeGate(FrameProcessor):
             # Frames heard meanwhile wait in this processor's queue, so nothing is lost or reordered.
             text = await services.transcribed(b"".join(f.audio for f in segment)) if voiced else ""
             if services.addressed(text):
-                logger.info(f"gate   name heard: {text!r}")
+                logger.info("gate   name heard")
                 await self.open()  # the words are known: no need to replay the audio
                 await self.ask(text + OVERHEARD)
 

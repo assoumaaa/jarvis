@@ -245,7 +245,7 @@ class Tasks:
             try:
                 state, reply = status(thread)
             except Exception as error:  # T3 is restarting, say: ask again next time
-                logger.warning(f"t3     couldn't check {thread}: {error!r}")
+                logger.warning(f"t3     couldn't check thread: {type(error).__name__}")
                 continue
             with self.lock:
                 if self.threads.get(thread) is not info or before != info["state"] or state == before:

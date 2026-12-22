@@ -158,6 +158,13 @@ class Running(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.runner = runner.Runner(None)
 
+    async def test_tool_logs_exclude_arguments_and_results(self):
+        with patch.object(runner.logger, "info") as log:
+            await self.call(Mock(return_value="private result"), args=["private argument"])
+        message = log.call_args.args[0]
+        self.assertIn("lamp", message)
+        self.assertNotIn("private", message)
+
     async def test_one_ack_across_calls_while_waiting_for_the_model(self):
         llm = Mock(push_frame=AsyncMock())
         self.runner.tools = Mock(run=Mock(return_value="Result"))
