@@ -97,9 +97,21 @@ class Gate(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.gate.awake)
 
     def test_the_name_is_recognised_however_its_spelled(self):
-        for text in ["Hey Jarvis, lights off", "Jervis what's up", "Good night, Jarbes.", "Thanks Jarvis!"]:
+        for text in [
+            "Hey Jarvis, lights off",
+            "Jervis what's up",
+            "Good night, Jarbes.",
+            "Thanks Jarvis!",
+            "Jarvis's timer",
+        ]:
             self.assertTrue(services.addressed(text), text)
-        for text in ["I saw Travis Scott yesterday", "Turn it up"]:
+        for text in [
+            "Travis, call me",
+            "Book a hotel in Paris.",
+            "My jar is empty.",
+            "Buy jars of rice.",
+            "Turn it up",
+        ]:
             self.assertFalse(services.addressed(text), text)
 
 

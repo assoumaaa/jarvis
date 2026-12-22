@@ -5,7 +5,6 @@ import functools
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor
-from difflib import SequenceMatcher
 
 import numpy as np
 from loguru import logger
@@ -26,14 +25,14 @@ NEUTTS = MODELS / "neutts-mini-1"
 OWN_VOICE = STATE / "voice.mtv"  # yours, if there is one: see the README
 NAME = "own" if OWN_VOICE.exists() else VOICE
 SPEAKER = ThreadPoolExecutor(1, "speak")  # a cancelled reply can leave a sentence finishing here
-ALIKE = 0.65  # how close to "jarvis" a word must be, 0 to 1. "Jarbis" and "Travis" are, ordinary words aren't
+CALLED = re.compile(r"j[ae]r[vb]|\warvis")  # "Jarvis", or misheard: "Jervis", "Jarbes", "Tarvis". Not "Paris" or "jar"
 
 
 def addressed(text):
     """Worth asking the model about: his name, or how it was misheard, among the first or last two words ("Hey
     Jarvis, ...", "Good night, Jarvis"). Whether it was said to him, the model can tell: see tools/ignore.py."""
     words = re.findall(r"[a-z']+", text.lower())
-    return any(SequenceMatcher(None, "jarvis", word).ratio() >= ALIKE for word in words[:2] + words[-2:])
+    return any(CALLED.match(word) for word in words[:2] + words[-2:])
 
 
 def voice_detector():
