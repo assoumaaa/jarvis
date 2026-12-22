@@ -17,11 +17,29 @@ Built on <a href="https://github.com/pipecat-ai/pipecat">Pipecat</a>, with <a hr
 | “How long to the airport from home?” | Checks Google Maps in your browser and reads it out |
 | “Set a pasta timer for 8 minutes” | Chimes and tells you when it's done |
 | “Turn the desk lamp purple” | Controls Govee lights |
-| “Research standing desks under $400 and make me a page” | Hands the job to a coding agent and tells you when it's ready |
+| “Mute the TV and turn the AC off” | Mutes the TV and presses the AC toggle once |
+| “Research standing desks under $400 and make me a page” | Posts the result in T3 chat |
+| “Find nearby breakfast on Careem under 50 AED” | Compares delivery options in T3 for you to review |
+| “Check the second one instead” | Continues the same task in T3 |
 | “Use Opus for that one” · “Stop that thread” | Picks the agent's model, or interrupts its work |
 | “That's all, Jarvis” | Goes back to sleep |
 
 After he answers, he keeps listening for a few seconds, so a follow-up needs no wake word. Talk over him and he stops.
+
+### Background tasks
+
+With T3 running, Jarvis gives one short confirmation and leaves the results in chat. Ask him to read the
+result aloud if you want a spoken update. General tasks go directly to **No project**. Name a project to
+work there, for example “Review the speech code in the Jarvis project.”
+
+Follow-ups use the last thread, even after it finishes. For 30 minutes after a submission, Jarvis double-checks
+whether a new request belongs with the previous task. Say “start a separate thread” to keep things apart.
+Follow-ups inherit your spoken notification preference. If a submission is still pending, Jarvis declines
+overlapping requests. If the outcome is uncertain, check T3 before submitting again.
+
+For food and shopping, Jarvis asks the agent to compare options, flag unverified fees or delivery estimates,
+and leave checkout to you. Review the links and any pending approvals in T3. The agent follows these instructions. Your
+browser and account permissions stay unchanged.
 
 ## How it works
 
@@ -55,13 +73,32 @@ to speak.
 | `mac` | Opens apps and links, runs AppleScript and Shortcuts, moves windows | — |
 | `timer` | Countdown timers, named or not. They survive a restart | — |
 | `browser` | Reads and uses pages in your browser: directions, prices, anything on screen | The Ardia browser and its `ardia` CLI |
+| `switchbot` | Presses the AC power button once | SwitchBot Bot in press mode, hub and API credentials |
+| `tv` | Samsung TV power, volume and mute | Local Tizen TV, remote pairing for power off, network wake for power on |
 | `lamp` | Power, brightness, colour and white temperature | Govee lamps and an API key |
-| `t3` | Hands bigger jobs to [T3 Code](https://github.com/pingdotgg/t3code) agents, tells you when they're done, stops them | T3 Code and its `t3` CLI |
+| `t3` | Hands bigger jobs to [T3 Code](https://github.com/pingdotgg/t3code) agents and follows up in the same chat | T3 Code and its `t3` CLI |
 | `standby` | Goes back to sleep when you say goodbye | — |
 | `ignore` | Stays quiet when he was only mentioned, not called | — |
 
 A tool whose needs aren't met is left out. `t3` starts agents on the model you name, else T3's default for the project,
-else the model you used last.
+else the most recent model in that project or across T3.
+
+### SwitchBot AC setup
+
+In `~/Library/Application Support/JarvisMini/switchbot/`, put the Bot device ID in `bot` and the SwitchBot
+API credentials in `credentials.json` as a two-element JSON array, token first and secret second.
+Keep both files private to your macOS user and restart Jarvis. “AC on” and “AC off” press the same button.
+Jarvis cannot tell whether the AC is on. Check it before repeating an unconfirmed command.
+
+### Samsung TV setup
+
+With the TV on and on the same network, run `.venv/bin/python -m jarvis_app.providers.samsung TV_IP --pair`
+from the project directory, replacing `TV_IP` with its local address. Select Allow for Jarvis on the TV.
+Restart Jarvis after first setup. The local pairing token stays in the Mac user's application support folder.
+Say “Jarvis, pair my TV” to finish pairing or reconnect after access is revoked. Power on requires network wake
+(“Power On with Mobile” on supported TVs). Power off sends a single remote key only after checking the TV is on.
+
+Try “TV volume up by five”, “set TV volume to twenty”, “mute the TV”, or “turn the TV off”.
 
 ### Add your own
 
@@ -80,7 +117,7 @@ def dice(sides: Annotated[int, Field(ge=2, le=100)] = 6):
     return f"Rolled a {random.randint(1, sides)}."
 ```
 
-That's all: Jarvis has it the next time he starts. The model's arguments are checked against the type hints, and every
+That's all: Jarvis has it the next time he starts. The model's arguments are checked against the type hints. By default a
 tool gets a `say` field for a few words spoken while it runs (“Rolling, sir.”). A tool can also say when it's available,
 keep something running or speak up later: see [`tools/__init__.py`](jarvis_app/tools/__init__.py).
 
@@ -114,7 +151,7 @@ and the log. For lamps, add a Govee key the same way (`-s jarvis-govee-api-key`)
 
 This builds `~/Applications/Jarvis.app` and starts it at login. From the menu bar you can see what he's doing, talk,
 pause the microphone and open a status display on any screen on your Wi-Fi. A speakerphone's call button is his talk
-button.
+button. The [Jarvis icon](assets/jarvis-icon.png) is available for custom launchers.
 
 ## Make it yours
 
@@ -133,7 +170,7 @@ jarvis_app/
   voice/       the Pipecat pipeline: audio, wake gate, speech to text and back, status
   agent/       what the model is told, and how its tool calls run
   tools/       one file per tool
-  providers/   Telnyx and Govee
+  providers/   Telnyx, Samsung and Govee
   config/      his instructions, and templates for your profile and lamps
   web/         the status display
 macos/         the menu bar app, the call button and the audio helper (Swift)
