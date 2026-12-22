@@ -16,6 +16,7 @@ Built on <a href="https://github.com/pipecat-ai/pipecat">Pipecat</a>, with <a hr
 | “Jarvis, open Spotify and put it on the left” | Opens apps, moves windows, runs Shortcuts |
 | “How long to the airport from home?” | Checks Google Maps in your browser and reads it out |
 | “Set a pasta timer for 8 minutes” | Chimes and tells you when it's done |
+| “Play Relax” · “Louder” · “Skip this one” | Controls Spotify, and turns it down while you talk |
 | “Turn the desk lamp purple” | Controls Govee lights |
 | “Mute the TV and turn the AC off” | Mutes the TV and presses the AC toggle once |
 | “Research standing desks under $400 and make me a page” | Posts the result in T3 chat |
@@ -73,6 +74,7 @@ and tool results including web text, and writes the replies. The default endpoin
 | --- | --- | --- |
 | `mac` | Opens apps and links, runs AppleScript and Shortcuts, moves windows | — |
 | `timer` | Countdown timers, named or not. They survive a restart | — |
+| `spotify` | Plays what you've saved by name, pause, skip and volume | The Spotify app |
 | `browser` | Reads and uses pages in your browser: directions, prices, anything on screen | The Ardia browser and its `ardia` CLI |
 | `memory` | Keeps your preferences, and what worked, across restarts | — |
 | `switchbot` | Presses the AC power button once | SwitchBot Bot in press mode, hub and API credentials |
@@ -84,6 +86,17 @@ and tool results including web text, and writes the replies. The default endpoin
 
 A tool whose needs aren't met is left out. `t3` starts agents on the model you name, else T3's default for the project,
 else the most recent model in that project or across T3.
+
+### Music
+
+Put your playlists in `~/Library/Application Support/JarvisMini/spotify.json`, with links from **Share → Copy link**:
+
+```json
+{"Relax": "https://open.spotify.com/playlist/..."}
+```
+
+Then say “Play Relax.” He controls the Spotify app on this Mac, so there's no account or key to set up. The music dips
+while he's awake: `MUSIC_DIP` in [`settings.py`](jarvis_app/settings.py) sets how far.
 
 ### Teaching Jarvis
 
@@ -152,8 +165,8 @@ security add-generic-password -a jarvis -s jarvis-telnyx-api-key -w    # paste y
 ./jarvis                   # say “Hey Jarvis”, or press Enter to talk
 ```
 
-Everything of yours stays out of this folder, in `~/Library/Application Support/JarvisMini`: your profile, lamps, timers
-and the log. For lamps, add a Govee key the same way (`-s jarvis-govee-api-key`) and put a `lamps.json` there, like
+Everything of yours stays out of this folder, in `~/Library/Application Support/JarvisMini`: your profile, lamps, timers,
+music links, notes and the log. For lamps, add a Govee key the same way (`-s jarvis-govee-api-key`) and put a `lamps.json` there, like
 [`config/lamps.example.json`](jarvis_app/config/lamps.example.json).
 
 ### Menu bar app

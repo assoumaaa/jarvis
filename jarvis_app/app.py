@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+import signal
 import sys
 import threading
 
@@ -50,7 +51,8 @@ async def run():
     helper = await audio.helper()
     voice = Voice(helper, display)
     voice.use(tools.load(voice))
-    closed = asyncio.Event()  # the menu bar app quit or crashed: without it nobody could stop him
+    closed = asyncio.Event()  # the menu bar app quit, crashed or stopped him: without it nobody could
+    asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, closed.set)
     threading.Thread(target=pass_on_presses, args=[voice, closed], daemon=True).start()
     runner = WorkerRunner(handle_sigint=False, handle_sigterm=False)
     await runner.add_workers(voice.worker)

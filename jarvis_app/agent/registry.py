@@ -1,5 +1,6 @@
 """The model's tools: plain functions whose signatures and docstrings are their schemas."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from inspect import getdoc, signature
 from typing import get_args
@@ -23,6 +24,7 @@ class Receipt:
 
     context: str
     spoken: str
+    then: Callable | None = None  # called once the whole request is done, if this was its last action
 
 
 def no_preamble(function):

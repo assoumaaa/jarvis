@@ -3,7 +3,8 @@
 A file can also have:
     create(jarvis)  builds that function instead, for a tool that keeps something running or speaks up later.
                     It can call jarvis.announce("Exact words."), jarvis.announce(report, report=True), for the
-                    model to sum up, and jarvis.sleep().
+                    model to sum up, and jarvis.sleep(). A function added to jarvis.on_wake is called with True
+                    as he wakes and False as he goes back to sleep: it must return at once.
     available()     False leaves the tool out, when what it needs isn't on this Mac.
 Files whose names start with an underscore are shared helpers.
 """

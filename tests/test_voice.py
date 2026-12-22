@@ -228,6 +228,15 @@ class Running(unittest.IsolatedAsyncioTestCase):
             await run("switchbot")
             self.assertEqual(click.call_count, 2)
 
+    async def test_a_followup_action_runs_only_after_the_last_step(self):  # playing music sends him to sleep
+        sleep = Mock()
+        play = Mock(return_value=runner.Receipt("play sent.", "Coming up.", then=sleep))
+        await self.call(play, more_actions=True)
+        sleep.assert_not_called()  # the next step may have a question
+        self.runner.reset()
+        await self.call(play)
+        sleep.assert_called_once()
+
     async def test_model_time_counts_toward_ack_but_a_token_is_not_speech(self):
         self.runner.requested -= runner.ACK_DELAY
         llm = Mock(push_frame=AsyncMock())

@@ -43,8 +43,8 @@ class Voice:
         self.context = LLMContext()
         self.runner = Runner(Tools([]))
         self.status = Status(display, cancel_ack=self.runner.cancel_ack)
-        self.gate = WakeGate(on_change=self.status.gate, forget=lambda: self.context.set_messages([]))
-        self.refused = 0.0
+        self.on_wake = [self.status.gate]  # called with True as he wakes and False as he goes back to sleep
+        self.gate = WakeGate(on_change=self.woke, forget=lambda: self.context.set_messages([]))
 
         self.llm = OpenAILLMService(
             api_key=telnyx.key() or "missing",
@@ -108,6 +108,10 @@ class Voice:
         for schema in schemas:
             self.llm.register_function(schema.name, self.runner.call)
         self.context.set_tools(ToolsSchema(standard_tools=schemas))
+
+    def woke(self, awake):
+        for tell in self.on_wake:
+            tell(awake)
 
     # What tools and the talk button can ask of him, from any thread.
 

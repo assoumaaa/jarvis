@@ -28,3 +28,15 @@ def output(cmd, **kwargs):
     if result.returncode:
         return clip("Command failed. " + (result.stderr or result.stdout).strip())
     return clip(result.stdout.strip() or "Done.")
+
+
+def osa(script):
+    out = run(["osascript", "-l", "AppleScript", "-"], input=script)
+    if out.returncode:
+        error = out.stderr.strip()[-300:]
+        if any(code in error for code in ("-25211", "-1743", "assistive access", "not allowed")):
+            raise PermissionError(
+                "Allow Jarvis in System Settings > Privacy & Security > Accessibility and Automation."
+            )
+        raise RuntimeError(error)
+    return out.stdout.strip()

@@ -79,6 +79,8 @@ class Runner:
             if more:
                 return await params.result_callback(result.context)
             await self.speak(params.llm, " ".join(self.replies))
+            if result.then:
+                result.then()
             return await params.result_callback(result.context, properties=NO_REPLY)
         if result is None:
             self.cancel_ack()

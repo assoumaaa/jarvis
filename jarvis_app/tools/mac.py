@@ -7,7 +7,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from ..agent.deadline import TIMEOUT
-from ._cli import Args, output, run
+from ._cli import Args, osa, output
 
 # AppleScript that could run code, type, delete, move, send or reach secrets: a T3 job instead. Looked for in the
 # whole script, because a click on "Empty Trash" is only words in quotes. « starts a raw event code, which can
@@ -28,18 +28,6 @@ APPS = [
     Path("/System/Applications/Utilities"),
     Path.home() / "Applications",
 ]
-
-
-def osa(script):
-    out = run(["osascript", "-l", "AppleScript", "-"], input=script)
-    if out.returncode:
-        error = out.stderr.strip()[-300:]
-        if any(code in error for code in ("-25211", "-1743", "assistive access", "not allowed")):
-            raise PermissionError(
-                "Allow Jarvis in System Settings > Privacy & Security > Accessibility and Automation."
-            )
-        raise RuntimeError(error)
-    return out.stdout.strip()
 
 
 def warm_up():

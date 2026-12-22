@@ -33,6 +33,7 @@ class Case(unittest.TestCase):
         self.enterContext(patch.object(store, "STATE", self.state))
         self.enterContext(patch("jarvis_app.tools.switchbot.CONFIG", self.state / "switchbot"))
         self.enterContext(patch.object(profile, "FILE", self.state / "profile.json"))
+        self.enterContext(patch("jarvis_app.tools.spotify.available", return_value=False))
         store.save("lamps.json", LAMPS)
         self.enterContext(patch.object(govee, "addresses", return_value={"CC": "192.0.2.7"}))
 
