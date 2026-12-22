@@ -183,7 +183,7 @@ music links, notes and the log. For lamps, add a Govee key the same way (`-s jar
 
 This builds `~/Applications/Jarvis.app` and starts it at login. From the menu bar you can see what he's doing, talk,
 pause the microphone and open a status display on any screen on your Wi-Fi. A speakerphone's call button is his talk
-button. The [Jarvis icon](assets/jarvis-icon.png) is available for custom launchers.
+button.
 
 ## Make it yours
 

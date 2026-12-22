@@ -11,14 +11,15 @@ state=$(.venv/bin/python -c "from jarvis_app.settings import STATE; print(STATE)
 mkdir -p "$HOME/Applications" "$HOME/Library/LaunchAgents"
 build=$(mktemp -d)
 trap 'rm -rf "$build"' EXIT
-mkdir -p "$build/Jarvis.app/Contents/MacOS"
+mkdir -p "$build/Jarvis.app/Contents/MacOS" "$build/Jarvis.app/Contents/Resources"
+sips -s format icns assets/jarvis-icon.png --out "$build/Jarvis.app/Contents/Resources/Jarvis.icns" >/dev/null
 swiftc macos/*.swift -o "$build/Jarvis.app/Contents/MacOS/Jarvis"
 .venv/bin/python - "$build" "$app" "$label" "$state" <<'PY'
 import plistlib, sys
 from pathlib import Path
 build,app,label,state = sys.argv[1:]
 info = dict(CFBundleIdentifier=label, CFBundleName="Jarvis", CFBundleDisplayName="Jarvis",
-            CFBundleExecutable="Jarvis", CFBundlePackageType="APPL", CFBundleVersion="1",
+            CFBundleExecutable="Jarvis", CFBundleIconFile="Jarvis", CFBundlePackageType="APPL", CFBundleVersion="1",
             CFBundleShortVersionString="1.0", LSUIElement=True, JarvisRoot=str(Path.cwd()),
             NSMicrophoneUsageDescription="Recognize Hey Jarvis and transcribe your requests locally on this Mac.",
             NSLocalNetworkUsageDescription="Show what Jarvis is doing on a screen on your network.",
