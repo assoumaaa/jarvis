@@ -1,12 +1,30 @@
-<h1 align="center"><img src="assets/jarvis.png" width="100%" alt="Jarvis"></h1>
+<h1 align="center"><img src="assets/jarvis.png" width="100%" alt="Jarvis, an AI Alexa alternative for Mac"></h1>
 
 <p align="center">
-A hands-free voice assistant for macOS. Say <b>“Hey Jarvis”</b>, ask, and he answers out loud or gets it done.<br>
+<b>An open-source AI replacement for Alexa that lives on your Mac.</b><br>
+Say <b>“Hey Jarvis”</b>, ask, and he answers out loud or gets it done.<br>
 Wake word, speech recognition and his voice run on your Mac.<br>
 Built on <a href="https://github.com/pipecat-ai/pipecat">Pipecat</a>, with <a href="https://telnyx.com">Telnyx</a> for the LLM.
 </p>
 
 ---
+
+## Replacing Alexa
+
+Jarvis is an alternative to Alexa, Siri or Google Home for anyone with a Mac that stays on, like a Mac mini, and a
+speakerphone. An LLM works out what you mean, so there are no set phrases to learn.
+
+| With Alexa | With Jarvis |
+| --- | --- |
+| Timers, alarms and reminders | Timers on the Mac, alarms and reminders on your iPhone |
+| Music | Your Spotify playlists, turned down while you talk |
+| Smart home | Govee lights, a Samsung TV, a SwitchBot button, and anything a Mac Shortcut can run |
+| Skills | [One Python file each](#add-your-own), which a coding agent can write for you |
+| Routines and preferences | Tell him once and he remembers. No scheduled routines yet |
+| Recordings in the cloud | Audio stays on your Mac. Only text goes to the LLM |
+
+He needs an Apple silicon Mac and a Telnyx API key. He doesn't run on Windows, Linux, a Raspberry Pi or an Echo, and
+he listens in one room.
 
 ## What you can say
 
@@ -21,7 +39,6 @@ Built on <a href="https://github.com/pipecat-ai/pipecat">Pipecat</a>, with <a hr
 | “Turn the desk lamp purple” | Controls Govee lights |
 | “Mute the TV and turn the AC off” | Mutes the TV and presses the AC toggle once |
 | “Research standing desks under $400 and make me a page” | Posts the result in T3 chat |
-| “Find nearby breakfast on Careem under 50 AED” | Compares delivery options in T3 for you to review |
 | “Check the second one instead” | Continues the same task in T3 |
 | “Use Opus for that one” · “Stop that thread” | Picks the agent's model, or interrupts its work |
 | “That's all, Jarvis” | Goes back to sleep |
@@ -263,3 +280,7 @@ tests/
 The log is in `~/Library/Application Support/JarvisMini/voice.log`. Normal logs record timings and events,
 omitting spoken text, tool arguments and results. Older logs and framework traces with `JARVIS_DEBUG=1`
 can contain private data. Run the tests with `.venv/bin/python -m unittest`.
+
+## License
+
+[MIT](LICENSE). The models he downloads have their own terms.
