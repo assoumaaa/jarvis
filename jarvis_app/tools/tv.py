@@ -27,20 +27,24 @@ def tv(action: Action, level: Level | None = None) -> Receipt:
     """
     if not _lock.acquire(blocking=False):
         return Receipt("TV busy. Command skipped.", "A TV command is already in progress.")
+
     try:
         text = _run(store.load(samsung.FILE, {}), action, level)
     except samsung.ERRORS:
         text = "I couldn't confirm that with the TV."
     finally:
         _lock.release()
+
     return Receipt(text, text)
 
 
 def _run(config, action, level):
     if action == "set_volume" and level is None:
         return "What TV volume should I set?"
+
     if level is not None and action not in ("set_volume", "volume_up", "volume_down"):
         return "I didn't send that TV command. The volume level doesn't apply."
+
     if action == "on":
         samsung.wake(config["mac"])
         return "TV wake signal sent."
@@ -48,12 +52,15 @@ def _run(config, action, level):
     state = samsung.locate(config)
     if state != "on":
         return "The TV is off." if state in ("off", "standby") else "I can't reach the TV."
+
     if action == "pair":
         samsung.pair_remote(config)
         return "TV remote paired."
+
     if action == "off":
         if not config.get("token"):
             return "Say pair my TV first, then choose Allow on the TV."
+
         samsung.power_off(config)
         return "TV power-off command sent."
 
@@ -61,17 +68,21 @@ def _run(config, action, level):
     if action in ("mute", "unmute"):
         samsung.sound(ip, "Mute", action == "mute")
         return "TV muted." if action == "mute" else "TV unmuted."
+
     if action == "volume":
         current = samsung.sound(ip, "Volume")
         muted = samsung.sound(ip, "Mute")
         return f"TV volume is {current}" + (", muted." if muted else ".")
+
     if action in ("volume_up", "volume_down"):
         current = samsung.sound(ip, "Volume")
         steps = 1 if level is None else level
         level = max(0, min(100, current + (steps if action == "volume_up" else -steps)))
+
         if current == level:
             return f"TV volume is already {level}."
     elif action != "set_volume":
         raise ValueError("Unknown TV action")
+
     samsung.sound(ip, "Volume", level)
     return f"TV volume set to {level}."

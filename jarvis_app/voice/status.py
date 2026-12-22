@@ -38,6 +38,7 @@ class Status(BaseObserver):
         frame = data.frame
         if not data.first_push:
             return
+
         stopped = isinstance(frame, DONE_THINKING) and getattr(frame, "marker", None) != USER_TURN_COMPLETE_MARKER
         # A first text token can be a long way from a speakable sentence.
         if self.cancel_ack and (
@@ -45,6 +46,7 @@ class Status(BaseObserver):
             or stopped
         ):
             self.cancel_ack()
+
         if isinstance(frame, FunctionCallsStartedFrame):
             self.active_calls.update(call.tool_call_id for call in frame.function_calls)
             self.thinking = False
@@ -60,6 +62,7 @@ class Status(BaseObserver):
             self.thinking = False
         else:
             return
+
         self.show()
 
     def gate(self, awake):
@@ -68,6 +71,7 @@ class Status(BaseObserver):
             self.active_calls.clear()
             if self.cancel_ack:
                 self.cancel_ack()
+
         self.awake = awake
         self.thinking = self.thinking and awake  # asleep, nothing is coming
         self.show()
@@ -79,8 +83,10 @@ class Status(BaseObserver):
             mode = "thinking"
         else:
             mode = "listening" if self.awake else "standby"
+
         if mode != self.mode:
             self.mode = mode
             menu.state(mode)
+
         if self.display:
             self.display.update(mode, level)

@@ -28,6 +28,7 @@ def scan(wait=1.5):
         listen.bind(("", 4002))
         listen.settimeout(0.3)
         end = time.monotonic() + wait
+
         while time.monotonic() < end:
             out.sendto(b'{"msg":{"cmd":"scan","data":{"account_topic":"reserve"}}}', ("239.255.255.250", 4001))
             try:
@@ -35,6 +36,7 @@ def scan(wait=1.5):
                 found[json.loads(data)["msg"]["data"]["device"]] = addr[0]
             except (TimeoutError, ValueError, KeyError, TypeError):
                 pass
+
     return found
 
 
@@ -53,6 +55,7 @@ def addresses():
         if _scanned is None or time.monotonic() - _scanned >= RESCAN:
             _scanned = time.monotonic()
             threading.Thread(target=refresh, daemon=True, name="lamp scan").start()
+
     return _lan
 
 
@@ -70,13 +73,16 @@ def change(lamp, power="", brightness=0, rgb=None, kelvin=0):
     """Change one lamp. Returns what happened, for the model to report."""
     if power == "off":
         brightness, rgb, kelvin = 0, None, 0
+
     if kelvin:
         low, high = lamp["kelvin"]
         kelvin = max(low, min(high, kelvin))
+
     ip = addresses().get(lamp["device"])
     if ip:
         over_lan(ip, power, brightness, rgb, kelvin)
         return f"{lamp['name']}: sent over the network (no confirmation from the lamp)."
+
     return f"{lamp['name']}: {through_cloud(lamp, power, brightness, rgb, kelvin)}"
 
 
@@ -89,9 +95,11 @@ def over_lan(ip, power, brightness, rgb, kelvin):
 
         if power:
             send("turn", value=int(power == "on"))
+
         if rgb or kelvin:
             r, g, b = rgb or (0, 0, 0)
             send("colorwc", color={"r": r, "g": g, "b": b}, colorTemInKelvin=kelvin)
+
         if brightness:
             send("brightness", value=brightness)
 
@@ -112,4 +120,5 @@ def through_cloud(lamp, power, brightness, rgb, kelvin):
                 return f"Govee refused the {instance} change."
         except (httpx.HTTPError, ValueError) as error:
             return f"Govee's cloud failed ({type(error).__name__})."
+
     return "done, through Govee's cloud."

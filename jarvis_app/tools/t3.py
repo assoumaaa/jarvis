@@ -67,11 +67,13 @@ def named(model):
     for provider, p in catalog.items():
         if provider.lower().startswith(model.strip().lower()):
             return provider, p["defaults"]["chat"]
+
     models = [(provider, m["slug"], m["status"]) for provider, p in catalog.items() for m in p["models"]]
     for provider, slug, _ in models:
         rest = iter(words(slug))
         if all(word in rest for word in words(model)):  # in the same order: 5.6 isn't 6.5
             return provider, slug
+
     current = ", ".join(slug for _, slug, state in models if state == "current")
     raise ValueError(f"T3 has no model called {model}. It has {current}.")
 
@@ -81,6 +83,7 @@ def start(message, model="", project=""):
     projects, threads = directory()
     target = destination(projects, project)
     choice = ()
+
     if model.strip():
         choice = named(model)
     elif not target.get("defaultModelSelection"):
@@ -89,6 +92,7 @@ def start(message, model="", project=""):
         if last:
             selection = last["modelSelection"]
             choice = selection["instanceId"], selection["model"]
+
     flags = ["--provider", choice[0], "--model", choice[1]] if choice else []
     return cli("start", *flags, "--title", "Jarvis", "--generate-title", target["id"], message=message)["threadId"]
 
@@ -100,7 +104,9 @@ def stop(thread):
         state, _ = status(thread)
         if state not in WORKING:
             return state
+
         time.sleep(remaining(0.5))
+
     raise RuntimeError(f"T3 took the request, but the thread is still {state}")
 
 
@@ -111,6 +117,7 @@ class Tasks:
         self.lock = threading.Lock()
         self.uncertain = False
         self.threads = store.load(SAVED, {})
+
         # Earlier versions saved the latest thread last, without a timestamp.
         if self.threads:
             last = next(reversed(self.threads.values()))
@@ -128,11 +135,13 @@ class Tasks:
             "read_aloud": previous.get("read_aloud", False) if read_aloud is None else read_aloud,
             "updated": time.time(),
         }
+
         # Retain pending announcements even when they age out of the recent list.
         for old in list(self.threads)[:-20]:
             info = self.threads[old]
             if not (info.get("read_aloud") and info["state"] in WATCHING):
                 del self.threads[old]
+
         store.save(SAVED, self.threads)
 
     @no_preamble
@@ -161,11 +170,13 @@ class Tasks:
         # The worker may still be submitting after a voice interruption.
         if not self.lock.acquire(blocking=False):
             return Receipt("T3 busy. Nothing sent.", "I'm still handling the previous T3 request.")
+
         try:
             return self._route(action, text, thread, project, read_aloud, model)
         except (TimeoutExpired, OSError, WebSocketException, RuntimeError, json.JSONDecodeError, KeyError):
             if action in ("start", "send"):
                 self.uncertain = True
+
             return Receipt(
                 "T3 result unknown. Do not retry.", "I couldn't confirm that with T3. Please check the chat."
             )
@@ -175,8 +186,10 @@ class Tasks:
     def _route(self, action, text, thread, project, read_aloud, model):
         if model and action != "start":
             return Receipt("Model changes require a new task.", "I can only select a model for a new task.")
+
         if self.uncertain and not thread and action in ("send", "show", "stop"):
             return Receipt("No confirmed destination.", "Which T3 task do you mean?")
+
         last = next(reversed(self.threads), "")
         if action == "start" and last and not thread:
             previous = self.threads[last]
@@ -188,18 +201,23 @@ class Tasks:
                     "Only for unrelated work or an explicitly requested separate thread, use start with thread='new'. "
                     "Decide silently."
                 )
+
         if action == "start" and thread not in ("", "new"):
             return "Use send to update an existing thread."
+
         thread = thread or last
         if len(text) > 2000:
             return "Keep the task within 2000 characters."
+
         if action == "list" or (project and action != "start"):
             projects, recent = directory()
             if project:
                 target = destination(projects, project)
                 recent = [t for t in recent if t["projectId"] == target["id"]]
+
             if action != "list" and not any(t["id"] == thread for t in recent):
                 return Receipt("Project mismatch. Nothing sent.", "Which task in that project do you mean?")
+
         if action == "list":
             return clip(
                 "\n".join(
@@ -207,9 +225,11 @@ class Tasks:
                     for t in recent[:10]
                 )
             )
+
         if action == "show" and thread:
             state, reply = status(thread)
             return clip(f"{state}. {reply}")
+
         if text.strip() and (action == "start" or (action == "send" and thread)):
             message = f"{RULES}\nRequest: {text}"
             if action == "start":
@@ -217,18 +237,23 @@ class Tasks:
             else:
                 if status(thread)[0] == ASKING:
                     return "Please review the pending question in T3. Nothing sent."
+
                 cli("send", thread, message=message)
+
             self.follow(thread, text, read_aloud)
             return Receipt(
                 f"Submitted to T3 thread {thread}. Continue via send. Results in chat.",
                 "Sent to T3." if action == "start" else "Updated in T3.",
             )
+
         if action == "stop" and thread:
             state = stop(thread)
             if thread in self.threads:
                 self.threads[thread]["state"] = state  # the user knows: no report
                 store.save(SAVED, self.threads)
+
             return f"Stopped. The thread is now {state}."
+
         return "Give text for start, a thread for show or stop, or both for send."
 
     def check(self):
@@ -236,24 +261,30 @@ class Tasks:
         reports = []
         with self.lock:
             pending = list(self.threads.items())
+
         for thread, info in pending:
             if not info.get("read_aloud", False):
                 continue
+
             before = info["state"]
             if before not in WATCHING:
                 continue
+
             try:
                 state, reply = status(thread)
             except Exception as error:  # T3 is restarting, say: ask again next time
                 logger.warning(f"t3     couldn't check thread: {type(error).__name__}")
                 continue
+
             with self.lock:
                 if self.threads.get(thread) is not info or before != info["state"] or state == before:
                     continue
+
                 info["state"] = state
                 store.save(SAVED, self.threads)
                 if state not in WORKING:
                     reports.append(f"Task: {info['task']}. State: {state}. {reply[:1500]}")
+
         return reports
 
     def watch(self, announce):

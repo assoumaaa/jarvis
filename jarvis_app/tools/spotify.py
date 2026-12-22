@@ -34,9 +34,11 @@ def create(jarvis):
         with logger.catch(message="music  couldn't change the volume", level="WARNING"):
             if (not awake and normal is None) or not running():
                 return
+
             volume = int(tell("sound volume"))
             if abs(volume - MUSIC_DIP) > 1:  # Spotify rounds. Further off, they changed it by hand: keep that
                 normal = None
+
             if awake and normal is None and volume > MUSIC_DIP and tell("player state") == "playing":
                 normal = volume
                 tell(f"set sound volume to {MUSIC_DIP}")
@@ -55,13 +57,16 @@ def create(jarvis):
         nonlocal normal
         if action != "play" and not running():
             return "Spotify isn't open."
+
         if action == "play" and name:
             links = store.load("spotify.json", None if (store.STATE / "spotify.json").exists() else {})
             if links is None:
                 return "Can't read spotify.json. It may have a typo."
+
             links = {key.lower(): link for key, link in links.items()}
             if name.lower() not in links:
                 return f"Not saved. Saved: {', '.join(links) or 'none'}. Links go in spotify.json."
+
             kind, key = links[name.lower()].split("?")[0].split("/")[-2:]
             tell(f'play track "spotify:{kind}:{key}"')
         elif action in ("louder", "quieter"):
@@ -76,6 +81,7 @@ def create(jarvis):
                 tell(f"{action} track")
         else:
             tell(action)
+
         spoken = f"{name}, coming up." if name else "Done."
         # Asleep, the volume comes back up now, not after he's done listening.
         return Receipt(f"{action} {name} sent.", spoken, then=jarvis.sleep if action == "play" else None)

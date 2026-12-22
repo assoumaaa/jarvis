@@ -29,6 +29,7 @@ def tabs():
     result = run([CLI, "tabs", "--json"])
     if result.returncode:
         return "Couldn't list browser tabs."
+
     rows = {}
     for window in json.loads(result.stdout)["windows"]:
         for space in window["spaces"]:
@@ -37,6 +38,7 @@ def tabs():
                     host = urlsplit(tab.get("url") or "").hostname
                     if host:
                         rows[tab["id"]] = host
+
     return clip("\n".join(f"{key} {host}" for key, host in rows.items())) or "No web tabs."
 
 
@@ -57,8 +59,10 @@ def browser(args: Args):
     blocked = ("file:", "javascript:", "data:", "--fn", "--session", "--init-script", "--out", "--with-screenshot")
     if any(arg.lower().startswith(blocked) for arg in args):
         return "Refused. Use page controls only."
+
     if args[0] == "browse":
         args = args[1:]
+
     match args:
         case ["tabs"] | ["tabs", "--flat" | "--json"] | ["tab"] | ["tab", "list"]:
             return tabs()
@@ -68,6 +72,7 @@ def browser(args: Args):
                 return (
                     "Tab unavailable to automation. Do not reopen or activate. Ask before switching to the native app."
                 )
+
             args = ["snapshot", "-i"]
         case ["tabs", "activate" | "open" | "close" | "--help", *_]:
             return output([CLI, *args])
@@ -77,7 +82,9 @@ def browser(args: Args):
             pass
         case _:
             return 'Refused. Use ["tabs"], ["tab", ID], or a page command like ["snapshot", "-i"].'
+
     result = output([*SESSION, *args], timeout=TIMEOUT)
     if result.startswith("Command failed") and "detached this tab" in result:
         return "Tab detached. Do not repeat the command. List tabs and select by ID once to check."
+
     return result

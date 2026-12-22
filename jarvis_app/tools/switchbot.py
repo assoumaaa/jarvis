@@ -27,6 +27,7 @@ def _press():
     keys = json.loads((CONFIG / "credentials.json").read_text())
     if not bot or not isinstance(keys, list) or not all(isinstance(key, str) and key for key in keys):
         raise ValueError("Incomplete SwitchBot configuration")
+
     token, secret = keys
     timestamp = str(time.time_ns() // 1_000_000)
     nonce = str(uuid.uuid4())
@@ -38,6 +39,7 @@ def _press():
         timeout=remaining(8),
     )
     response.raise_for_status()
+
     if response.json()["statusCode"] != 100:
         raise ValueError("SwitchBot did not accept the press")
 
@@ -50,6 +52,7 @@ def switchbot() -> Receipt:
     # An interrupted voice turn can leave its press running in a worker thread. Never queue a second toggle.
     if not _pressing.acquire(blocking=False):
         return Receipt("Skipped duplicate AC toggle.", "A click is already in progress.")
+
     try:
         _press()
         return Receipt("AC toggle sent once. Power state unknown.", "Click sent.")

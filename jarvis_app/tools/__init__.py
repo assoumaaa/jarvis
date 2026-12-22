@@ -24,4 +24,5 @@ def load(jarvis):
             continue
 
         functions.append(module.create(jarvis) if hasattr(module, "create") else getattr(module, name))
+
     return functions

@@ -30,6 +30,7 @@ def create():
             out.write(TEMPLATE.read_text())
     except FileExistsError:
         pass
+
     return FILE
 
 

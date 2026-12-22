@@ -31,6 +31,7 @@ def address():
             ip = sock.getsockname()[0]
     except OSError:  # no network
         return None
+
     return ip if any(IPv4Address(ip) in net for net in NETWORKS) else None
 
 
@@ -39,6 +40,7 @@ def display_code():
     if not path.exists():
         path.touch(mode=0o600)
         path.write_text(str(secrets.randbelow(9_000_000_000) + 1_000_000_000))
+
     return path.read_text().strip()
 
 
@@ -68,10 +70,13 @@ class Display:
             response = conn.respond(307, "")
             response.headers["Location"] = self.path
             return response
+
         if request.path == self.path + "live":
             return None  # the WebSocket
+
         if not request.path.startswith(self.path) or request.path[len(self.path) :] not in FILES:
             return conn.respond(404, "Not found")
+
         file, mime = FILES[request.path[len(self.path) :]]
         body = (STATIC / file).read_bytes()
         headers = {"Content-Type": mime, "Content-Length": str(len(body)), "Cache-Control": "no-store"}
@@ -89,5 +94,6 @@ class Display:
                             await asyncio.sleep(20)
                 except OSError:
                     pass
+
             menu.display(None)
             await asyncio.sleep(10)

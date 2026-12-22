@@ -23,8 +23,10 @@ def main():
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 sys.exit("Jarvis is already running.")
+
             if sys.stdin.isatty():
                 print("Say “Hey Jarvis”, or press Enter to talk. Control-C stops him.")
+
             asyncio.run(listen())
     else:
         sys.exit(__doc__)

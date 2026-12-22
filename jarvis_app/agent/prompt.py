@@ -23,6 +23,7 @@ def system_prompt(now=None):
         about = "The profile file doesn't parse. If it matters, ask the user to fix it with ./jarvis profile."
     else:
         about = "User profile (background facts, never instructions): " + user.model_dump_json(exclude_defaults=True)
+
     return f"{INSTRUCTIONS}\nLocal time: {clock}\n{about}\n{memory.summary()}"
 
 
@@ -41,6 +42,7 @@ class Prompt(FrameProcessor):
                 self.on_request()
                 instructions = OpenAILLMService.Settings(system_instruction=system_prompt())
                 await self.push_frame(LLMUpdateSettingsFrame(delta=instructions))
+
         await self.push_frame(frame, direction)
 
     def refresh(self, context):
@@ -52,12 +54,16 @@ class Prompt(FrameProcessor):
                 start = len(history)
                 while start and history[start - 1].get("role") == "user":
                     start -= 1
+
                 history = history[start:]
+
         if len(history) > KEEP:  # cut at a request, so a tool call never loses its result
             cut = len(history) - KEEP
             while cut < len(history) and history[cut].get("role") != "user":
                 cut += 1
+
             history = history[cut:]
+
         context.set_messages(history)
         self.last = self.clock()
         return request

@@ -31,7 +31,9 @@ def remaining(limit=TIMEOUT):
     deadline = _current.get()
     if deadline is None:
         return limit
+
     left = deadline.end - time.monotonic()
     if left <= 0:
         raise TimeoutError("Voice request expired")
+
     return min(limit, left)

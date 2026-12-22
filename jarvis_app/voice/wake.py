@@ -37,6 +37,7 @@ def chime(rate):
     for note, start in ((660, 0.0), (880, 0.09)):
         at = int(start * rate)
         audio[at : at + len(t)] += 0.18 * np.sin(2 * np.pi * note * t) * np.minimum(1, t / 0.015) * np.exp(-36 * t)
+
     return (audio * 32767).astype("<i2").tobytes()
 
 
@@ -115,6 +116,7 @@ class WakeGate(FrameProcessor):
 
             # Frames heard meanwhile wait in this processor's queue, so nothing is lost or reordered.
             text = await services.transcribed(b"".join(f.audio for f in segment)) if voiced else ""
+
             if services.addressed(text):
                 logger.info("gate   name heard")
                 await self.open()  # the words are known: no need to replay the audio

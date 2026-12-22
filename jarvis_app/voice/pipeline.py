@@ -107,6 +107,7 @@ class Voice:
         schemas = list(self.runner.tools.schemas())
         for schema in schemas:
             self.llm.register_function(schema.name, self.runner.call)
+
         self.context.set_tools(ToolsSchema(standard_tools=schemas))
 
     def woke(self, awake):

@@ -42,15 +42,19 @@ def remind(label, at):
         when = datetime.fromisoformat(at).astimezone()  # local, unless it says otherwise
     except ValueError:
         return "Give the time like 2026-01-31T09:00."
+
     if when <= datetime.now().astimezone():
         return "That time has passed. Ask which time they mean."
+
     # A file, because macOS asks for permission about piped input.
     wanted = {"title": label or f"{when:%H:%M} alarm", "at": f"{when:%Y-%m-%d %H:%M}"}
     if not store.save("reminder.json", wanted):
         return "Not set: it couldn't be saved."
+
     done = run(["shortcuts", "run", "Jarvis Alarm", "--input-path", str(store.STATE / "reminder.json")], timeout=10)
     if done.returncode:
         return f"Not set. {done.stderr.strip()[-300:]}"
+
     return f"Set for {when:%A %d %B, %H:%M}, once. The phone will ring."
 
 
@@ -58,13 +62,17 @@ def forget(label):
     """Only one that listing shows, and never several at once."""
     if not label:
         return "Ask which one."
+
     named = f"{COMING} and name is {json.dumps(label, ensure_ascii=False)}"
     script = f"set found to ({named})\nif (count of found) is 1 then delete (item 1 of found)\nreturn count of found"
     found = osa(f'tell application "Reminders"\n{script}\nend tell')
+
     if found == "1":
         return f"Cancelled the {label} reminder."
+
     if found == "0":
         return "None by that name. List them to check."
+
     return f"Nothing cancelled: {found} reminders have that name. They can pick one on the phone."
 
 
@@ -96,23 +104,29 @@ class Timers:
         reminder with exactly that label. list: all of them."""
         if action == "set" and at:
             return remind(label.strip(), at)
+
         if action == "cancel_reminder":
             return forget(label.strip())
+
         name = label.strip().lower().removesuffix("timer").strip()
         with self.lock:
             if action == "set":
                 if not seconds:
                     return "Not set. Ask when, or for how long."
+
                 name = name or span(seconds)
                 self.ends[name] = time.time() + seconds
                 store.save(SAVED, self.ends)
                 return f"{name} timer set."
+
             if action == "cancel":
                 stopped = [n for n in ([name] if name else list(self.ends)) if self.ends.pop(n, None)]
                 store.save(SAVED, self.ends)
                 return f"Cancelled timers: {', '.join(stopped)}." if stopped else "No such timer is running."
+
             now = time.time()
             left = " ".join(f"{n}: {length(max(0, end - now))} left." for n, end in self.ends.items())
+
         # Reminders can take seconds to answer, and a timer can't ring while the lock is held.
         return f"Timers: {left or 'none.'} Reminders: {reminders()}"
 
@@ -124,6 +138,7 @@ class Timers:
             if done:
                 self.ends = {name: end for name, end in self.ends.items() if name not in done}
                 store.save(SAVED, self.ends)
+
         for name, end in done.items():
             late = now - end  # he was off, or the Mac was asleep
             self.ring(f"Sir, your {name} timer " + (f"finished {length(late)} ago." if late > 30 else "is done."))

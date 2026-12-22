@@ -81,6 +81,7 @@ class TranscribeSTT(SegmentedSTTService):
         text = await transcribed(audio)
         length, took = len(audio) / (2 * HEARING_RATE), (time.monotonic() - began) * 1000
         logger.info(f"heard  {length:4.1f} s | in {took:.0f} ms")
+
         if text:
             yield TranscriptionFrame(text, self._user_id, time_now_iso8601())
 
@@ -91,8 +92,10 @@ def voice():
 
     neutts_mini.print = lambda *_: None  # it announces a seed per sentence, and stdout is the menu bar app's
     model = NeuTTSMini(str(NEUTTS), language="en-GB", telemetry=False)
+
     if NAME == "own":  # with the words said in its recording beside it
         model.add_voice(NAME, str(OWN_VOICE), OWN_VOICE.with_suffix(".txt").read_text().strip())
+
     model.infer("Ready.", speaker=NAME)  # the first one is slower
     return model
 
@@ -122,5 +125,6 @@ class NeuTTS(TTSService):
         except ValueError as error:  # nothing to pronounce, like an emoji, or far too long. It doesn't quote the text
             logger.warning(f"say    nothing: {error}")
             audio = bytes(SPEAKING_RATE // 5)  # 0.1 s of silence: he goes back to sleep only after speaking
+
         logger.info(f"say    {len(text)} characters | in {(time.monotonic() - began) * 1000:.0f} ms")
         yield TTSAudioRawFrame(audio, SPEAKING_RATE, 1, context_id=context_id)

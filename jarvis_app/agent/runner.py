@@ -48,17 +48,21 @@ class Runner:
         say = str(args.pop("say", "")).strip()
         more = args.pop("more_actions", False) is True
         self.calls += 1
+
         if self.calls > CALLS:
             logger.warning(f"tool   stopped after {CALLS} calls")
             await self.speak(params.llm, TOO_MANY)
             return await params.result_callback("Stopped: too many steps.", properties=NO_REPLY)
+
         if (name, args) in self.completed:
             return await params.result_callback("Already handled. Do not repeat this action.")
+
         if say and not self.said and self.tools.allows_say(name):
             self.said = say
             await self.speak(params.llm, say)
         elif self.calls == 1 and self.tools.can_acknowledge(name):
             self.pending = asyncio.create_task(self.acknowledge(params.llm))
+
         started = time.monotonic()
         try:
             with tool_budget():
@@ -71,6 +75,7 @@ class Runner:
         except Exception as error:  # whatever went wrong, the model should know and say so
             logger.warning(f"tool   {name} failed: {type(error).__name__}")
             result = f"Tool error: {error!r}"[:300]
+
         elapsed = (time.monotonic() - started) * 1000
         logger.info(f"tool   {name} {elapsed:.0f} ms ({type(result).__name__})")
         if isinstance(result, Receipt):
@@ -78,13 +83,17 @@ class Runner:
             self.replies.append(result.spoken)
             if more:
                 return await params.result_callback(result.context)
+
             await self.speak(params.llm, " ".join(self.replies))
             if result.then:
                 result.then()
+
             return await params.result_callback(result.context, properties=NO_REPLY)
+
         if result is None:
             self.cancel_ack()
             return await params.result_callback("Done, in silence.", properties=NO_REPLY)
+
         await params.result_callback(result[:4000])
 
     async def speak(self, llm, text):

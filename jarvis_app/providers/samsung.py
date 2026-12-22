@@ -46,12 +46,14 @@ def discover():
         remaining()
         sock.sendto(query.encode(), ("239.255.255.250", 1900))
         until = time.monotonic() + 1.3
+
         while time.monotonic() < until:
             sock.settimeout(remaining(max(0.01, until - time.monotonic())))
             try:
                 reply, (ip, _) = sock.recvfrom(4096)
             except TimeoutError:
                 return
+
             if b"samsung" in reply.lower() and IPv4Address(ip).is_private:
                 yield ip
 
@@ -60,6 +62,7 @@ def _power_state(ip, expected_id):
     device = describe(ip)
     if device["duid"] != expected_id:
         raise ValueError("Different TV")
+
     return device["PowerState"].lower()
 
 
@@ -70,10 +73,13 @@ def locate(config):
             state = _power_state(ip, config["id"])
         except ERRORS:
             continue
+
         if ip != config["ip"]:
             config["ip"] = ip
             store.save(FILE, config)
+
         return state
+
     return "unknown"
 
 
@@ -95,8 +101,10 @@ def sound(ip, field, value=None):
     )
     response.raise_for_status()
     result = ElementTree.fromstring(response.content)
+
     if result.find(f".//{{{RENDER}}}{action}Response") is None:
         raise ValueError("Unexpected TV response")
+
     if value is None:
         return int(result.findtext(".//{*}Current" + field))
 
@@ -106,6 +114,7 @@ def wake(mac):
     hardware = bytes.fromhex(mac.replace(":", ""))
     if len(hardware) != 6 or not any(hardware) or hardware[0] & 1:
         raise ValueError("Invalid TV address")
+
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
         remaining()
@@ -121,8 +130,10 @@ def _remote(config, token=None):
     context.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN
     context.load_verify_locations(cadata=config["certificate"])
     query = {"name": base64.b64encode(b"Jarvis").decode()}
+
     if token is not None:
         query["token"] = token
+
     url = f"wss://{ip}:8002{REMOTE}?{urlencode(query)}"
     # Include the handshake in the wait so pairing fits within the voice tool timeout.
     deadline = time.monotonic() + (16 if token is None else 6)
@@ -132,8 +143,10 @@ def _remote(config, token=None):
             event = hello["event"]
             if event == "ms.channel.connect":
                 break
+
             if event in ("ms.channel.unauthorized", "ms.error") or time.monotonic() >= deadline:
                 raise ValueError("Remote not authorized")
+
         yield ws, hello
 
 
@@ -142,6 +155,7 @@ def power_off(config):
         # KEY_POWER toggles. Recheck the exact address after the handshake and never retry.
         if _power_state(config["ip"], config["id"]) != "on":
             raise ValueError("TV is no longer on")
+
         remaining()
         ws.send(POWER_KEY)
         time.sleep(0.2)
@@ -151,6 +165,7 @@ def _save(config):
     store.save(FILE, config)
     if store.load(FILE, {}) != config:
         raise OSError("TV configuration was not saved")
+
     return bool(config.get("token"))
 
 
@@ -162,6 +177,7 @@ def pair_remote(config):
         paired["token"] = hello["data"]["token"]
         if not paired["token"]:
             raise ValueError("Missing pairing token")
+
     return _save(paired)
 
 
@@ -169,12 +185,15 @@ def configure(ip, pair=False):
     ip = str(IPv4Address(ip))
     if not IPv4Address(ip).is_private:
         raise ValueError("A local TV address is required")
+
     device = describe(ip)
     if device["type"] != "Samsung SmartTV" or device["OS"] != "Tizen":
         raise ValueError("Expected a Samsung Tizen TV")
+
     config = store.load(FILE, {})
     if config and config["id"] != device["duid"]:
         raise ValueError("Different TV")
+
     config.update(ip=ip, id=device["duid"], mac=device["wifiMac"])
     return pair_remote(config) if pair else _save(config)
 
@@ -186,8 +205,10 @@ if __name__ == "__main__":
     parser.add_argument("ip")
     parser.add_argument("--pair", action="store_true", help="Show the Allow prompt on the TV")
     args = parser.parse_args()
+
     try:
         paired = configure(args.ip, args.pair)
     except ERRORS as error:
         raise SystemExit(f"TV setup failed ({type(error).__name__}).") from None
+
     print("TV remote paired." if paired else "TV configured. Remote pairing pending.")

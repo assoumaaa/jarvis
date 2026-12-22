@@ -60,6 +60,7 @@ class Microphone(BaseInputTransport):
         while data := await self._process.stdout.read(FRAME):  # empty when the helper stops: Jarvis restarts
             if len(data) < FRAME:
                 data += await self._process.stdout.readexactly(FRAME - len(data))
+
             await self.push_audio_frame(InputAudioRawFrame(data, HEARING_RATE, 1))
             count += 1
             if count % HEARTBEAT == 0:
@@ -87,14 +88,17 @@ class Speaker(BaseOutputTransport):
     async def write_frame(self, frame) -> bool:
         if not isinstance(frame, OutputAudioRawFrame):
             return False
+
         self._send(frame.audio)
         if self._on_level:
             samples = np.frombuffer(frame.audio, dtype="<i2").astype(np.float32) / 32768
             self._on_level(min(100, round(900 * float(np.sqrt(np.mean(samples**2))))))
+
         now = time.monotonic()
         self._ends = max(self._ends, now) + len(frame.audio) / (2 * frame.sample_rate)
         if self._ends - now > LEAD:
             await asyncio.sleep(self._ends - now - LEAD)
+
         return True
 
     def _send(self, pcm):

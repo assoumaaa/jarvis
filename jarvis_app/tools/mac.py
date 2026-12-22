@@ -43,8 +43,10 @@ def find_app(name):
     apps = {p.stem: p for folder in APPS if folder.is_dir() for p in folder.glob("*.app")}
     key = name.strip().removesuffix(".app").lower()
     hits = [n for n in apps if n.lower() == key] or [n for n in apps if key in n.lower()]
+
     if len(hits) == 1:
         return apps[hits[0]]
+
     return "No unique app by that name. Installed: " + ", ".join(sorted(hits or apps))
 
 
@@ -54,10 +56,13 @@ def open_target(target):
         path = Path(target.removeprefix("file://")).expanduser()
         if not path.is_file() or path.suffix.lower() not in DOCUMENTS:
             return "I can only open existing documents like HTML, PDF, images or text."
+
         return output(["open", str(path)])
+
     url = target if "://" in target else "https://" + target
     if urlparse(url).scheme not in ("http", "https"):
         return "I can only open web links."
+
     return output(["open", url])
 
 
@@ -79,11 +84,13 @@ def mac(args: Args):
         case ["osascript", "-e", script] if script.strip():
             if BLOCKED.search(script) or FILES.search(QUOTED.sub(" ", script)):
                 return "Refused: that could run commands, change files or send something. Offer a T3 task instead."
+
             return osa(script)[:300] or "Done."
         case ["shortcuts", "list" | "run" | "view" | "--help", *rest] if all(
             a == "--help" or a[:1] != "-" for a in rest
         ):
             return output(args, timeout=TIMEOUT)
+
     return "Refused. Use open, osascript -e or shortcuts list, run or view."
 
 

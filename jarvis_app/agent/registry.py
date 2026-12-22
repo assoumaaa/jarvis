@@ -49,14 +49,17 @@ class Tools:
             schema = self.adapters[name].json_schema()
             fields = schema.get("properties", {})
             properties = {k: {x: y for x, y in v.items() if x not in ("title", "default")} for k, v in fields.items()}
+
             if self.allows_say(name):
                 properties["say"] = SAY
+
             result = signature(function).return_annotation
             if result is Receipt or Receipt in get_args(result):
                 properties["more_actions"] = {
                     "type": "boolean",
                     "description": "True only if another distinct action in this request still needs a tool call.",
                 }
+
             yield FunctionSchema(name, getdoc(function), properties, schema.get("required", []))
 
     def run(self, name, args):
@@ -66,4 +69,5 @@ class Tools:
         except ValidationError as error:
             problem = error.errors(include_input=False)[0]
             return f"Invalid {name} arguments {problem['loc']}: {problem['msg']}."
+
         return result if result is None or isinstance(result, Receipt) else str(result)

@@ -27,6 +27,7 @@ def output(cmd, **kwargs):
     result = run(cmd, **kwargs)
     if result.returncode:
         return clip("Command failed. " + (result.stderr or result.stdout).strip())
+
     return clip(result.stdout.strip() or "Done.")
 
 
@@ -38,5 +39,7 @@ def osa(script):
             raise PermissionError(
                 "Allow Jarvis in System Settings > Privacy & Security > Accessibility and Automation."
             )
+
         raise RuntimeError(error)
+
     return out.stdout.strip()

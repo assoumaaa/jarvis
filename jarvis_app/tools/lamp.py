@@ -37,8 +37,10 @@ def create(jarvis):
         """
         if rgb and kelvin:
             return "Choose either RGB or a white temperature."
+
         if not (power or brightness or rgb or kelvin):
             return "Say what to change: power, brightness, colour or white temperature."
+
         chosen = list(lamps.values()) if lamp == "all" else [lamps[lamp]]
         with ThreadPoolExecutor(len(chosen)) as pool:
             jobs = [

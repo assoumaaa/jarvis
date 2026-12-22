@@ -18,6 +18,7 @@ def cli(*args, message=""):
     out = run(["t3", "thread", *args, "--json", *(["-"] if message else [])], input=message, cwd=ROOT)
     if out.returncode:
         raise RuntimeError((out.stderr or out.stdout).strip()[:200] or "t3 failed")
+
     return json.loads(out.stdout)
 
 
@@ -26,9 +27,11 @@ def request(tag, payload, scope):
                  "--label", "Jarvis", "--token-only"])  # fmt: skip
     if token.returncode:
         raise RuntimeError(token.stderr.strip()[:200] or "T3 gave no token")
+
     server = json.loads((HOME / "userdata/server-runtime.json").read_text())["origin"].replace("http", "ws", 1)
     message = {"_tag": "Request", "id": "1", "tag": f"orchestration.{tag}", "payload": payload, "headers": []}
     login = {"Authorization": f"Bearer {token.stdout.strip()}"}
+
     with connect(
         f"{server}/ws?orchestrationProtocol=2",
         additional_headers=login,
@@ -39,18 +42,22 @@ def request(tag, payload, scope):
         remaining()  # A cancelled stop must not dispatch after the socket connects.
         socket.send(json.dumps(message))
         deadline = time.monotonic() + remaining(10)
+
         while True:
             left = deadline - time.monotonic()
             if left <= 0:
                 raise TimeoutError("T3 response timed out")
+
             reply = json.loads(socket.recv(timeout=remaining(left)))
             if reply["_tag"] == "Chunk" and tag == "subscribeShell":
                 for item in reply["values"]:
                     if item["kind"] == "snapshot":
                         return item["snapshot"]
+
             if reply["_tag"] == "Exit":
                 if reply["exit"]["_tag"] == "Success" and tag == "dispatchCommand":
                     return
+
                 raise RuntimeError(f"T3 couldn't complete {tag}.")
 
 
@@ -81,4 +88,5 @@ def destination(projects, name):
     if len(matches) != 1:
         choices = ", ".join(p["title"] for p in projects.values())
         raise ValueError(f"Can't uniquely identify {key}. Available T3 projects: {choices}.")
+
     return matches[0]
