@@ -74,6 +74,7 @@ and tool results including web text, and writes the replies. The default endpoin
 | `mac` | Opens apps and links, runs AppleScript and Shortcuts, moves windows | — |
 | `timer` | Countdown timers, named or not. They survive a restart | — |
 | `browser` | Reads and uses pages in your browser: directions, prices, anything on screen | The Ardia browser and its `ardia` CLI |
+| `memory` | Keeps your preferences, and what worked, across restarts | — |
 | `switchbot` | Presses the AC power button once | SwitchBot Bot in press mode, hub and API credentials |
 | `tv` | Samsung TV power, volume and mute | Local Tizen TV, remote pairing for power off, network wake for power on |
 | `lamp` | Power, brightness, colour and white temperature | Govee lamps and an API key |
@@ -83,6 +84,14 @@ and tool results including web text, and writes the replies. The default endpoin
 
 A tool whose needs aren't met is left out. `t3` starts agents on the model you name, else T3's default for the project,
 else the most recent model in that project or across T3.
+
+### Teaching Jarvis
+
+Say “Remember that I prefer walking directions.” Ask “What do you remember?” to review his notes, or “Forget my
+preference for walking directions.” A correction to the same topic replaces the old note. When something takes a
+correction or a second try, he can also note what worked, so that next time he goes straight there.
+The notes are in `~/Library/Application Support/JarvisMini/preferences.json`, and every request carries them to the LLM.
+Keep credentials and private codes out of them.
 
 ### SwitchBot AC setup
 

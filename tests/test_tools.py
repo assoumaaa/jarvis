@@ -9,10 +9,10 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from jarvis_app import profile, store, tools
-from jarvis_app.agent import deadline
+from jarvis_app.agent import deadline, prompt
 from jarvis_app.agent.registry import Receipt, Tools
 from jarvis_app.providers import govee
-from jarvis_app.tools import _t3, browser, ignore, lamp, mac, standby, t3, timer
+from jarvis_app.tools import _t3, browser, ignore, lamp, mac, memory, standby, t3, timer
 
 LAMPS = [
     {"name": "Desk Lamp", "sku": "H1", "device": "AA", "kelvin": [2000, 9000]},
@@ -45,11 +45,12 @@ class Loading(Case):
     def test_every_file_is_a_tool_unless_its_needs_are_missing(self):
         with patch("shutil.which", return_value="/bin/x"):
             self.assertEqual(
-                list(self.load().functions), ["browser", "ignore", "lamp", "mac", "standby", "t3", "timer"]
+                list(self.load().functions),
+                ["browser", "ignore", "lamp", "mac", "memory", "standby", "t3", "timer"],
             )
         store.save("lamps.json", [])
         with patch("shutil.which", return_value=None):
-            self.assertEqual(list(self.load().functions), ["ignore", "mac", "standby", "timer"])
+            self.assertEqual(list(self.load().functions), ["ignore", "mac", "memory", "standby", "timer"])
 
     def test_configured_switchbot_is_a_single_action(self):
         config = self.state / "switchbot"
@@ -449,6 +450,37 @@ class Timer(Case):
         checked = Tools([self.timers.timer])
         self.assertTrue(checked.run("timer", {"action": "set", "seconds": -5}).startswith("Invalid timer arguments"))
         self.assertEqual(checked.run("timer", {"action": "set"}), "Ask how long the timer should be.")
+
+
+class Memory(Case):
+    def test_save_correct_and_forget_persist_across_prompts(self):
+        tools = Tools([memory.memory])
+        result = tools.run("memory", {"action": "save", "topic": "  Maps ", "preference": "Prefer cycling."})
+        self.assertIn("remember", result.spoken)
+        self.assertIn("Prefer cycling.", prompt.system_prompt())
+        self.assertEqual((self.state / memory.FILE).stat().st_mode & 0o777, 0o600)
+        memory.memory("save", "maps", "Prefer walking.")
+        self.assertNotIn("cycling", prompt.system_prompt())
+        self.assertIn("walking", memory.memory("list"))
+        memory.memory("forget", "Maps")
+        self.assertNotIn("walking", prompt.system_prompt())
+
+    def test_what_worked_is_noted_without_a_word(self):
+        self.assertIn("Now answer", memory.memory("learn", "gym directions", "Use the Marina branch."))
+        self.assertIn("Marina", prompt.system_prompt())
+        with patch.object(memory, "ROOM", 50):
+            self.assertIn("full", memory.memory("save", "maps", "Walk"))
+        self.assertNotIn("Walk", prompt.system_prompt())
+
+    def test_corrupt_preferences_are_preserved(self):
+        path = self.state / memory.FILE
+        path.write_text("[bad")
+        self.assertIn("Nothing changed", memory.memory("save", "maps", "Walk"))
+        self.assertEqual(path.read_text(), "[bad")
+
+    def test_no_false_success_on_write_failure(self):
+        with patch.object(store, "save", return_value=False):
+            self.assertIn("couldn't", memory.memory("save", "maps", "Walk").spoken)
 
 
 if __name__ == "__main__":

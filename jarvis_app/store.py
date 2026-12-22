@@ -23,5 +23,7 @@ def save(name, data):
         draft.touch(mode=0o600)
         draft.write_text(json.dumps(data, indent=2))
         draft.replace(STATE / name)
+        return True
     except OSError as error:
         logger.warning(f"store  can't save {name}: {error}")
+        return False
