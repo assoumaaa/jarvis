@@ -107,6 +107,11 @@ correction or a second try, he can also note what worked, so that next time he g
 The notes are in `~/Library/Application Support/JarvisMini/preferences.json`, and every request carries them to the LLM.
 Keep credentials and private codes out of them.
 
+### Browser tabs
+
+Web tasks use a separate Ardia session. Tab discovery returns IDs and hosts. If Ardia loses access to a tab,
+Jarvis can select it by ID in the background. Some sites detach and remain unavailable.
+
 ### SwitchBot AC setup
 
 In `~/Library/Application Support/JarvisMini/switchbot/`, put the Bot device ID in `bot` and the SwitchBot

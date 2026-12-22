@@ -104,12 +104,45 @@ class Browser(unittest.TestCase):
         browser.browser(["browse", "open", "https://www.google.com/maps/dir/?api=1&destination=Central+Park"])
         browser.browser(["browse", "wait", "--text", " km"])
         browser.browser(["tabs", "activate", "tab-3"])
-        self.assertEqual(run.call_args_list[0].args[0][:3], ["ardia", "browse", "open"])
+        self.assertEqual(
+            run.call_args_list[0].args[0],
+            [*browser.SESSION, "open", "https://www.google.com/maps/dir/?api=1&destination=Central+Park"],
+        )
         self.assertTrue(all(c.args[0][0] == "ardia" and "shell" not in c.kwargs for c in run.call_args_list))
 
     def test_a_page_command_without_browse_still_runs(self, run):
         browser.browser(["open", "https://www.google.com/maps/dir/?api=1&destination=Central+Park"])
-        self.assertEqual(run.call_args.args[0][:3], ["ardia", "browse", "open"])
+        self.assertEqual(
+            run.call_args.args[0],
+            [*browser.SESSION, "open", "https://www.google.com/maps/dir/?api=1&destination=Central+Park"],
+        )
+
+    def test_tabs_only_show_ids_and_hosts(self, run):
+        tab = {"id": "tab-123", "url": "https://example.org/user?token=secret", "title": "Login code 123456"}
+        run.return_value = done(json.dumps({"windows": [{"spaces": [{"tabs": [tab]}]}]}))
+        for args in (["tabs"], ["tabs", "--flat"], ["tabs", "--json"], ["browse", "tab", "list"]):
+            self.assertEqual(browser.browser(args), "tab-123 example.org")
+
+    def test_tab_selection_stays_in_the_background(self, run):
+        run.side_effect = [done("secret title"), done("button"), done("content")]
+        self.assertEqual(browser.browser(["browse", "tab", "tab-1"]), "button")
+        self.assertEqual(browser.browser(["read"]), "content")
+        self.assertEqual(
+            [c.args[0] for c in run.call_args_list],
+            [[*browser.SESSION, "tab", "tab-1"], [*browser.SESSION, "snapshot", "-i"], [*browser.SESSION, "read"]],
+        )
+
+    def test_a_lost_target_never_reads_the_previous_tab(self, run):
+        run.return_value = Mock(returncode=1, stderr="Ardia detached this tab", stdout="")
+        self.assertIn("unavailable", browser.browser(["tab", "tab-3"]))
+        run.assert_called_once()
+        self.assertIn("Do not repeat", browser.browser(["open", "https://example.com"]))
+
+    def test_wait_is_bounded_and_cannot_run_scripts(self, run):
+        browser.browser(["wait", "--text", "Example"])
+        self.assertEqual(run.call_args.args[0][-2:], ["--timeout", "3500"])
+        self.assertIn("Refused", browser.browser(["wait", "--fn", "location.href"]))
+        run.assert_called_once()
 
     def test_scripts_and_local_files_are_refused(self, run):
         for args in (["browse", "eval", "document.cookie"], ["browse", "cookies"], ["tabs", "open", "file:///etc"]):
