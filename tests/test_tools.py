@@ -10,9 +10,9 @@ from unittest.mock import Mock, patch
 
 from jarvis_app import profile, store, tools
 from jarvis_app.agent import deadline
-from jarvis_app.agent.registry import Tools
+from jarvis_app.agent.registry import Receipt, Tools
 from jarvis_app.providers import govee
-from jarvis_app.tools import browser, ignore, lamp, mac, standby, t3, timer
+from jarvis_app.tools import _t3, browser, ignore, lamp, mac, standby, t3, timer
 
 LAMPS = [
     {"name": "Desk Lamp", "sku": "H1", "device": "AA", "kelvin": [2000, 9000]},
@@ -208,34 +208,140 @@ class T3(Case):
         super().setUp()
         self.tasks = t3.Tasks()
 
-    @patch.object(t3, "cli", return_value={"threadId": "thread-1"})
-    def test_start_submits_once_and_follows_the_thread(self, cli):
-        self.assertIn("thread-1", self.tasks.t3("start", text="Find a dentist near home"))
-        cli.assert_called_once()
-        self.assertNotIn("--model", cli.call_args.args)  # T3's default
-        self.assertIn("Ask me in T3 before an order", cli.call_args.kwargs["message"])
-        self.assertEqual(t3.Tasks().threads["thread-1"]["state"], "running")  # still known after a restart
-        with patch.object(t3, "status", return_value=("running", "")) as status:
-            self.tasks.t3("show")  # no thread: the one last started or sent to
-        status.assert_called_once_with("thread-1")
+        self.projects = {
+            "scratch": {"id": "scratch", "title": "No project", "defaultModelSelection": {"model": "default"}},
+            "code": {"id": "code", "title": "Jarvis"},
+        }
+        self.recent = []
+        self.enterContext(patch.object(t3, "directory", return_value=(self.projects, self.recent)))
+        self.cli = self.enterContext(patch.object(t3, "cli", return_value={"threadId": "thread-1"}))
 
-    @patch.object(t3, "cli", return_value={"threadId": "thread-1"})
-    def test_a_thread_he_didnt_start_gets_the_rules_once(self, cli):
-        for expected in (t3.RULES, t3.SAME_RULES):
-            self.tasks.t3("send", text="Sooner, please", thread="mine")
-            self.assertEqual(cli.call_args.kwargs["message"], f"{expected}\nSooner, please")
+    def test_start_submits_once_and_follows_the_actual_thread_quietly(self):
+        tool = Tools([self.tasks.t3])
+        self.assertNotIn("say", next(tool.schemas()).properties)
+        result = tool.run("t3", {"action": "start", "text": "Find breakfast on Careem"})
+        self.assertIn("thread-1", result.context)
+        self.cli.assert_called_once()
+        self.assertEqual(self.cli.call_args.args[-1], "scratch")
+        self.assertNotIn("--model", self.cli.call_args.args)
+        message = self.cli.call_args.kwargs["message"]
+        self.assertIn("Leave the cart, checkout, ordering and payment to me", message)
+        self.assertIn("Find breakfast on Careem", message)
+        with patch.object(t3, "status", return_value=("completed", "Options")) as status:
+            resumed = t3.Tasks()
+            self.assertEqual(resumed.check(), [])
+            status.assert_not_called()
+            resumed.t3("show")
+            status.assert_called_once_with("thread-1")
+            resumed.t3("send", text="Number two")
+            self.assertEqual(self.cli.call_args.args, ("send", "thread-1"))
+            self.assertIn("research only", self.cli.call_args.kwargs["message"])
+            self.assertEqual(resumed.check(), [])
 
-    def test_without_a_default_model_it_uses_the_last_one(self):
-        def cli(command, *args, message=""):
-            if command == "list":
-                return [{"updatedAt": "1", "providerInstanceId": "old", "model": "older"},
-                        {"updatedAt": "2", "providerInstanceId": "codex", "model": "gpt-9"}]  # fmt: skip
-            if "--model" not in args:
-                raise RuntimeError("Pass modelSelection: the project has no default model.")
-            return {"threadId": " ".join(args[:4])}
+    def test_accidental_start_after_completion_rechecks_before_any_side_effect(self):
+        self.tasks.t3("start", text="Find breakfast")
+        self.cli.reset_mock()
+        resumed = t3.Tasks()
+        result = resumed.t3("start", text="Check the bowl instead")
+        self.assertIn("Find breakfast", result)
+        self.assertIn("use send", result)
+        self.cli.assert_not_called()
+        with patch.object(t3, "status", return_value=("completed", "")):
+            resumed.t3("send", text="Check the bowl instead")
+        self.assertEqual(self.cli.call_args.args, ("send", "thread-1"))
+        self.assertIn("Find breakfast", resumed.t3("start", text="Try another"))
+        resumed.t3("start", thread="new", text="Research monitors")
+        self.assertEqual(self.cli.call_args.args[0], "start")
 
-        with patch.object(t3, "cli", side_effect=cli):
-            self.assertIn("--provider codex --model gpt-9", self.tasks.t3("start", text="Hi"))
+    def test_recent_thread_from_older_install_also_gets_the_check(self):
+        store.save(t3.SAVED, {"old": {"task": "Check menu", "state": "completed"}})
+        self.assertIn("Check menu", t3.Tasks().t3("start", text="Check bowl"))
+        self.cli.assert_not_called()
+
+    def test_voice_cannot_answer_a_pending_approval(self):
+        with patch.object(t3, "status", return_value=(t3.ASKING, "Approve?")):
+            self.assertIn("Nothing sent", self.tasks.t3("send", thread="thread-1", text="Sure"))
+        self.cli.assert_not_called()
+
+    def test_named_project_is_resolved_and_bad_destinations_never_launch(self):
+        self.tasks.t3("start", text="Fix speech", project=" JARVIS ")
+        self.assertEqual(self.cli.call_args.args[-1], "code")
+        self.projects["other"] = {"id": "other", "title": "Jarvis"}
+        for name in ("Jarvis", "../private", "Missing"):
+            with self.assertRaises(ValueError):
+                self.tasks.t3("start", text="Fix speech", project=name, thread="new")
+        self.cli.assert_called_once()
+
+    def test_without_a_default_model_it_uses_the_last_one_in_that_project(self):
+        self.recent.extend(
+            [
+                {"projectId": p, "modelSelection": {"instanceId": "codex", "model": m}}
+                for p, m in [("scratch", "other"), ("code", "gpt-9"), ("code", "older")]
+            ]
+        )
+        self.tasks.t3("start", text="Hi", project="Jarvis")
+        self.cli.assert_called_once()
+        self.assertEqual(self.cli.call_args.args[1:5], ("--provider", "codex", "--model", "gpt-9"))
+
+    def test_read_aloud_is_opt_in(self):
+        self.tasks.t3("start", text="Tell me when done", read_aloud=True)
+        with patch.object(t3, "status", return_value=("completed", "Ready.")):
+            self.assertEqual(len(t3.Tasks().check()), 1)
+            self.assertEqual(t3.Tasks().check(), [])
+
+    def test_pending_start_never_routes_a_correction_to_the_old_thread(self):
+        self.tasks.follow("old", "Previous topic", False)
+
+        def start(*args):
+            for action in ("send", "show", "stop", "start"):
+                result = self.tasks.t3(action, text="Correction")
+                self.assertIn("busy", result.context)
+            return "current"
+
+        with patch.object(t3, "start", side_effect=start), patch.object(t3, "stop") as stop:
+            self.tasks.t3("start", thread="new", text="New task")
+            stop.assert_not_called()
+            self.cli.assert_not_called()
+        with patch.object(t3, "status", return_value=("running", "")):
+            self.tasks.t3("send", text="Correction")
+            self.assertEqual(self.cli.call_args.args, ("send", "current"))
+
+    def test_uncertain_submission_blocks_implicit_send(self):
+        self.tasks.follow("old", "Previous topic", False)
+        self.cli.side_effect = TimeoutError
+        failure = self.tasks.t3("start", thread="new", text="Another task")
+        self.assertIn("Do not retry", failure.context)
+        self.assertIn("Which", self.tasks.t3("send", text="Correction").spoken)
+        self.cli.assert_called_once()
+
+    def test_followup_requires_a_matching_project(self):
+        self.tasks.follow("first", "Shop", False)
+        self.recent.extend([{"id": "first", "projectId": "scratch"}, {"id": "second", "projectId": "code"}])
+        with patch.object(t3, "stop") as stop, patch.object(t3, "status", return_value=("running", "")) as status:
+            for action in ("send", "show", "stop"):
+                self.assertIn("mismatch", self.tasks.t3(action, project="Jarvis", text="Fix").context)
+            self.cli.assert_not_called()
+            stop.assert_not_called()
+            status.assert_not_called()
+            self.tasks.t3("send", thread="second", text="Fix", project="Jarvis")
+            self.assertEqual(self.cli.call_args.args, ("send", "second"))
+
+    def test_followup_inherits_voice_preference_until_explicitly_changed(self):
+        self.tasks.follow("task", "Report", True)
+        with patch.object(t3, "status", return_value=("running", "")):
+            self.tasks.t3("send", text="Include prices")
+            self.assertTrue(t3.Tasks().threads["task"]["read_aloud"])
+            self.tasks.t3("send", text="Keep it in chat", read_aloud=False)
+            self.assertFalse(t3.Tasks().threads["task"]["read_aloud"])
+
+    def test_active_spoken_reports_survive_history_limit(self):
+        self.tasks.follow("pending", "Read result", True)
+        for i in range(21):
+            self.tasks.follow(str(i), "Quiet", False)
+        with patch.object(t3, "status", return_value=("completed", "Done")):
+            self.assertEqual(len(self.tasks.check()), 1)
+        self.tasks.follow("next", "Quiet", False)
+        self.assertEqual(len(self.tasks.threads), 20)
 
     def test_a_spoken_model_is_found_in_t3s_catalog(self):
         def provider(*slugs, status="current"):
@@ -267,12 +373,13 @@ class T3(Case):
             stop.assert_called_once_with("a")
             self.assertEqual(self.tasks.check(), [])
             status.assert_not_called()
-        with patch.object(t3, "run", return_value=Mock(returncode=1, stderr="T3 isn't running")):
-            with self.assertRaisesRegex(RuntimeError, "isn't running"):  # the model hears it failed
-                self.tasks.t3("stop")
+        with patch.object(_t3, "run", return_value=Mock(returncode=1, stderr="T3 isn't running")):
+            failure = self.tasks.t3("stop")
+            self.assertIsInstance(failure, Receipt)
+            self.assertIn("couldn't confirm", failure.spoken)
 
     def test_finished_work_is_reported_once_and_a_failed_check_loses_nothing(self):
-        self.tasks.threads = {n: {"task": n.upper(), "state": "running"} for n in "abc"}
+        self.tasks.threads = {n: {"task": n.upper(), "state": "running", "read_aloud": True} for n in "abc"}
         results = {"a": RuntimeError("offline"), "b": ("completed", "Booked for 3 pm."), "c": ("rolled_back", "")}
 
         def status(thread):

@@ -3,6 +3,7 @@
 import shutil
 
 from ..agent.deadline import TIMEOUT
+from ..agent.registry import no_preamble
 from ._cli import Args, output
 
 CLI = "ardia"
@@ -19,8 +20,10 @@ def available():
     return shutil.which(CLI) is not None
 
 
+@no_preamble
 def browser(args: Args):
-    """Ardia CLI arguments, without 'ardia'. Start a task on the user's page with ["browse","here"] for
+    """Quick page lookups and explicit tab controls. Use T3 for food delivery, shopping and research.
+    Ardia CLI arguments, without 'ardia'. Start a task on the user's page with ["browse","here"] for
     element refs, or ["browse","here","--read"] for its text, then e.g. ["browse","click","@e3"].
     ["browse","open",URL] loads a page in a background tab; read it with ["browse","wait","--text",WORDS]
     then ["browse","read","--max-chars","2000"]. Tabs: ["tabs","--flat"], ["tabs","activate",ID],
@@ -29,7 +32,7 @@ def browser(args: Args):
     Travel times and distances are on Google Maps: open
     https://www.google.com/maps/dir/?api=1&origin=…&destination=…&travelmode=driving (or walking), wait for " km"
     and read it. Start from the profile's home unless told otherwise, and say "from home" when you do.
-    Never buy, pay, book, post, send or delete here: that's a T3 job, and it asks the user first.
+    Never buy, pay, book, post, send or delete here: the user handles checkout personally.
     """
     if any(arg.lower().startswith(("file:", "javascript:", "data:")) for arg in args):
         return "Refused: web pages only."
