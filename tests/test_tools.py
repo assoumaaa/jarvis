@@ -31,6 +31,7 @@ class Case(unittest.TestCase):
     def setUp(self):
         self.state = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(patch.object(store, "STATE", self.state))
+        self.enterContext(patch("jarvis_app.tools.switchbot.CONFIG", self.state / "switchbot"))
         self.enterContext(patch.object(profile, "FILE", self.state / "profile.json"))
         store.save("lamps.json", LAMPS)
         self.enterContext(patch.object(govee, "addresses", return_value={"CC": "192.0.2.7"}))
@@ -49,6 +50,15 @@ class Loading(Case):
         store.save("lamps.json", [])
         with patch("shutil.which", return_value=None):
             self.assertEqual(list(self.load().functions), ["ignore", "mac", "standby", "timer"])
+
+    def test_configured_switchbot_is_a_single_action(self):
+        config = self.state / "switchbot"
+        config.mkdir()
+        for name in ("credentials.json", "bot"):
+            (config / name).touch()
+        schemas = {s.name: s for s in self.load().schemas()}
+        self.assertEqual(set(schemas["switchbot"].properties), {"more_actions"})
+        self.assertFalse(schemas["switchbot"].required)
 
     def test_schemas_come_from_the_signatures(self):
         schemas = {s.name: s for s in self.load().schemas()}
