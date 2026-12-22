@@ -23,6 +23,7 @@ from pipecat.turns.user_stop import TurnAnalyzerUserTurnStopStrategy
 from pipecat.turns.user_turn_completion import UserTurnCompletionConfig
 from pipecat.turns.user_turn_strategies import FilterIncompleteUserTurnStrategies
 
+from ..agent.deadline import TIMEOUT
 from ..agent.prompt import Prompt, system_prompt
 from ..agent.registry import Tools
 from ..agent.runner import Runner
@@ -33,7 +34,6 @@ from .services import BenedictTTS, TranscribeSTT, voice_detector
 from .status import Status
 from .wake import Announce, Sleep, Toggle, WakeGate
 
-TIMEOUT = 25  # seconds a tool may run before the model is told it didn't finish
 REFUSED = "Telnyx is refusing my requests, sir. The account may be out of credit."
 
 

@@ -1,8 +1,10 @@
 """The voice pieces around Pipecat: the wake gate, the status, the prompt, the speaker and Benedict."""
 
+import asyncio
 import contextlib
 import io
 import struct
+import threading
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
@@ -23,7 +25,7 @@ from pipecat.frames.frames import (
 )
 from pipecat.tests.utils import SleepFrame, run_test
 
-from jarvis_app.agent import prompt, runner
+from jarvis_app.agent import deadline, prompt, runner
 from jarvis_app.settings import FRAME, HEARING_RATE, SPEAKING_RATE
 from jarvis_app.voice import audio, services, wake
 from jarvis_app.voice.status import Status
@@ -130,6 +132,41 @@ class Running(unittest.IsolatedAsyncioTestCase):
 
     def setUp(self):
         self.runner = runner.Runner(None)
+
+    async def test_expired_worker_cannot_start_another_operation(self):
+        entered, release, finished = threading.Event(), threading.Event(), threading.Event()
+        send = Mock()
+
+        def worker(*args):
+            entered.set()
+            try:
+                release.wait(2)
+                send(timeout=deadline.remaining(15))
+            except TimeoutError:
+                pass
+            finally:
+                finished.set()
+
+        task = asyncio.create_task(self.call(worker))
+        self.assertTrue(await asyncio.to_thread(entered.wait, 1))
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        release.set()
+        self.assertTrue(await asyncio.to_thread(finished.wait, 1))
+        send.assert_not_called()
+
+    def test_substeps_share_one_deadline(self):
+        with patch.object(deadline, "time") as clock:
+            clock.monotonic.return_value = 100
+            with deadline.tool_budget():
+                self.assertLess(deadline.remaining(60), deadline.TIMEOUT)
+                clock.monotonic.return_value += deadline.TIMEOUT - 3
+                self.assertEqual(deadline.remaining(15), 2)
+                clock.monotonic.return_value += 3
+                with self.assertRaises(TimeoutError):
+                    deadline.remaining(15)
+            self.assertEqual(deadline.remaining(15), 15)
 
     async def test_a_model_that_keeps_calling_tools_is_stopped(self):
         run, spoken = Mock(return_value="Done."), []

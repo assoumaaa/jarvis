@@ -2,6 +2,7 @@
 
 import shutil
 
+from ..agent.deadline import TIMEOUT
 from ._cli import Args, output
 
 CLI = "ardia"
@@ -36,7 +37,7 @@ def browser(args: Args):
         args = ["browse", *args]
     match args:
         case ["browse", command, *_] if command in COMMANDS or command == "--help":
-            return output([CLI, *args], timeout=30)
+            return output([CLI, *args], timeout=TIMEOUT)
         case ["tabs", *rest] if not rest or rest[0] in ("--flat", "--json", "activate", "open", "close", "--help"):
             return output([CLI, *args])
     return f'Refused. Use ["browse", command, ...] with {", ".join(sorted(COMMANDS))}, or ["tabs", ...].'

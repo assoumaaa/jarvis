@@ -6,6 +6,8 @@ from typing import Annotated
 
 from pydantic import Field
 
+from ..agent.deadline import remaining
+
 Args = Annotated[list[str], Field(min_length=1, max_length=32)]
 LIMIT = 3000
 
@@ -13,7 +15,7 @@ LIMIT = 3000
 def run(cmd, *, input="", cwd=None, timeout=15):
     env = {k: os.environ[k] for k in ("HOME", "USER", "PATH", "TMPDIR", "LANG", "LOGNAME") if k in os.environ}
     return subprocess.run(
-        cmd, input=input, env=env, cwd=cwd, timeout=timeout, check=False, capture_output=True, text=True
+        cmd, input=input, env=env, cwd=cwd, timeout=remaining(timeout), check=False, capture_output=True, text=True
     )
 
 

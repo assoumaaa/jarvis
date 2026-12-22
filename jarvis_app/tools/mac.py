@@ -6,6 +6,7 @@ import threading
 from pathlib import Path
 from urllib.parse import urlparse
 
+from ..agent.deadline import TIMEOUT
 from ._cli import Args, output, run
 
 # AppleScript that could run code, type, delete, move, send or reach secrets: a T3 job instead. Looked for in the
@@ -94,7 +95,7 @@ def mac(args: Args):
         case ["shortcuts", "list" | "run" | "view" | "--help", *rest] if all(
             a == "--help" or a[:1] != "-" for a in rest
         ):
-            return output(args, timeout=60)
+            return output(args, timeout=TIMEOUT)
     return "Refused. Use open, osascript -e or shortcuts list, run or view."
 
 

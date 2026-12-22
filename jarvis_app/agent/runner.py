@@ -2,11 +2,13 @@
 
 import asyncio
 import time
+from subprocess import TimeoutExpired
 
 from loguru import logger
 from pipecat.frames.frames import FunctionCallResultProperties, TTSSpeakFrame
 from pipecat.services.llm_service import FunctionCallParams
 
+from .deadline import tool_budget
 from .registry import Receipt
 
 CALLS = 8  # per request, one a round: a runaway loop costs Telnyx credit
@@ -41,7 +43,10 @@ class Runner:
             await self.speak(params.llm, say)
         started = time.monotonic()
         try:
-            result = await asyncio.to_thread(self.tools.run, name, args)
+            with tool_budget():
+                result = await asyncio.to_thread(self.tools.run, name, args)
+        except (TimeoutError, TimeoutExpired):
+            result = Receipt("Timed out. Do not retry automatically.", "I couldn't confirm the result.")
         except Exception as error:  # whatever went wrong, the model should know and say so
             result = f"Tool error: {error!r}"[:300]
         elapsed = (time.monotonic() - started) * 1000

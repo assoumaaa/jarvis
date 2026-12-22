@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from jarvis_app import profile, store, tools
+from jarvis_app.agent import deadline
 from jarvis_app.agent.registry import Tools
 from jarvis_app.providers import govee
 from jarvis_app.tools import browser, ignore, lamp, mac, standby, t3, timer
@@ -158,6 +159,18 @@ class Lamps(Case):
         self.post.return_value.json.return_value = {"code": 200}
         self.send = self.enterContext(patch.object(govee.socket, "socket")).return_value.__enter__.return_value.sendto
         self.lamp = lamp.create(Mock())
+
+    def test_lamp_workers_share_the_voice_deadline(self):
+        with patch.object(deadline, "time") as clock:
+            clock.monotonic.return_value = 100
+            with deadline.tool_budget():
+                clock.monotonic.return_value += deadline.TIMEOUT - 3
+                self.lamp("desk", power="on")
+                self.assertEqual(self.post.call_args.kwargs["timeout"], 2)
+                clock.monotonic.return_value += 4
+                with self.assertRaises(TimeoutError):
+                    self.lamp("floor", power="on")
+                self.send.assert_not_called()
 
     def test_a_lan_lamp_gets_udp_packets(self):
         self.assertIn("sent over the network", self.lamp("floor", rgb=[7, 149, 233], brightness=30))

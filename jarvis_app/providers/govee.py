@@ -8,6 +8,7 @@ import time
 
 import httpx
 
+from ..agent.deadline import remaining
 from ..settings import secret
 
 CLOUD = "https://openapi.api.govee.com/router/api/v1/device/control"
@@ -83,6 +84,7 @@ def over_lan(ip, power, brightness, rgb, kelvin):
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
 
         def send(cmd, **data):
+            remaining()
             sock.sendto(json.dumps({"msg": {"cmd": cmd, "data": data}}).encode(), (ip, 4003))
 
         if power:
@@ -105,7 +107,7 @@ def through_cloud(lamp, power, brightness, rgb, kelvin):
         capability = {"type": "devices.capabilities." + kind, "instance": instance, "value": value}
         payload = {"sku": lamp["sku"], "device": lamp["device"], "capability": capability}
         try:
-            response = cloud().post(CLOUD, json={"requestId": "jarvis", "payload": payload})
+            response = cloud().post(CLOUD, json={"requestId": "jarvis", "payload": payload}, timeout=remaining(10))
             if response.json().get("code") != 200:
                 return f"Govee refused the {instance} change."
         except (httpx.HTTPError, ValueError) as error:

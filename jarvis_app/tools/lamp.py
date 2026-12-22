@@ -1,6 +1,7 @@
 """The user's Govee lamps, by short name ("desk" for "Desk Lamp") or all together."""
 
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from typing import Annotated, Literal
 
 from pydantic import Field
@@ -40,6 +41,9 @@ def create(jarvis):
             return "Say what to change: power, brightness, colour or white temperature."
         chosen = list(lamps.values()) if lamp == "all" else [lamps[lamp]]
         with ThreadPoolExecutor(len(chosen)) as pool:
-            return "; ".join(pool.map(lambda one: govee.change(one, power, brightness, rgb, kelvin), chosen))
+            jobs = [
+                pool.submit(copy_context().run, govee.change, one, power, brightness, rgb, kelvin) for one in chosen
+            ]
+            return "; ".join(job.result() for job in jobs)
 
     return lamp
