@@ -1,14 +1,12 @@
-"""Speech in and out as Pipecat services: Transcribe on the Mac, Benedict from Telnyx, Kokoro offline."""
+"""Speech in and out as Pipecat services, both on the Mac: Transcribe hears and NeuTTS speaks."""
 
 import asyncio
 import functools
 import re
 import time
-from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from difflib import SequenceMatcher
 
-import httpx
 import numpy as np
 from loguru import logger
 from pipecat.audio.vad.silero import SileroVADAnalyzer
@@ -20,12 +18,14 @@ from pipecat.services.tts_service import TTSService
 from pipecat.transcriptions.language import Language
 from pipecat.utils.time import time_now_iso8601
 
-from ..providers import telnyx
-from ..settings import HEARING_RATE, MODELS, PAUSE, QUIETEST, SPEAKING_RATE
+from ..settings import HEARING_RATE, MODELS, PAUSE, QUIETEST, SPEAKING_RATE, STATE, VOICE, VOICE_GAIN
 
 TRANSCRIBE = MODELS / "cohere-transcribe-2.0"  # Cohere's, on the Mac's graphics chip: ~0.1 s a sentence
 WORKER = ThreadPoolExecutor(1, "transcribe")  # one transcription at a time
-KOKORO = ThreadPoolExecutor(1, "kokoro")  # a cancelled reply can leave a synthesis finishing here
+NEUTTS = MODELS / "neutts-mini-1"
+OWN_VOICE = STATE / "voice.mtv"  # yours, if there is one: see the README
+NAME = "own" if OWN_VOICE.exists() else VOICE
+SPEAKER = ThreadPoolExecutor(1, "speak")  # a cancelled reply can leave a sentence finishing here
 ALIKE = 0.65  # how close to "jarvis" a word must be, 0 to 1. "Jarbis" and "Travis" are, ordinary words aren't
 
 
@@ -87,66 +87,41 @@ class TranscribeSTT(SegmentedSTTService):
 
 
 @functools.cache
-def kokoro():
-    from kokoro_onnx import Kokoro
+def voice():
+    from neutts import NeuTTSMini, neutts_mini
 
-    return Kokoro(str(MODELS / "kokoro-v1.0.onnx"), str(MODELS / "voices-v1.0.bin"))
+    neutts_mini.print = lambda *_: None  # it announces a seed per sentence, and stdout is the menu bar app's
+    model = NeuTTSMini(str(NEUTTS), language="en-GB", telemetry=False)
+    if NAME == "own":  # with the words said in its recording beside it
+        model.add_voice(NAME, str(OWN_VOICE), OWN_VOICE.with_suffix(".txt").read_text().strip())
+    model.infer("Ready.", speaker=NAME)  # the first one is slower
+    return model
 
 
-def offline(text):
-    """Kokoro's audio, and its sample rate."""
-    samples, rate = kokoro().create(text, voice="bm_george", lang="en-gb")
-    return (np.clip(samples, -1, 1) * 32767).astype("<i2").tobytes(), rate
+def speak(text):
+    audio = voice().infer(text, speaker=NAME)
+    return (np.tanh(VOICE_GAIN * audio) * 32767).astype("<i2").tobytes()  # louder, without clipping
 
 
-class BenedictTTS(TTSService):
-    """Benedict, streamed while he's generated. Kokoro speaks on the Mac if Telnyx can't."""
+class NeuTTS(TTSService):
+    """A whole sentence at a time: making one takes about a tenth of a second."""
 
-    def __init__(self, http, **kwargs):
-        settings = TTSSettings(model="telnyx", voice=telnyx.BENEDICT, language=Language.EN)
+    def __init__(self, **kwargs):
+        settings = TTSSettings(model=NEUTTS.name, voice=NAME, language=Language.EN)
         super().__init__(
-            push_start_frame=True, push_stop_frames=True, sample_rate=SPEAKING_RATE, settings=settings, **kwargs
+            push_start_frame=True,
+            push_stop_frames=True,
+            sample_rate=SPEAKING_RATE,
+            settings=settings,
+            **kwargs,
         )
-        self._http = http
-        # Process-local only. Keep at most 32 complete short replies, under 5 MB of PCM.
-        self._clips = OrderedDict()
 
     async def run_tts(self, text: str, context_id: str):
         began = time.monotonic()
-        if text in self._clips:
-            self._clips.move_to_end(text)
-            logger.info("speech cached")
-            yield TTSAudioRawFrame(self._clips[text], SPEAKING_RATE, 1, context_id=context_id)
-            return
-        spoken = False
-        for _ in range(2):  # Telnyx occasionally refuses one request and accepts the same one straight after
-            try:
-                clip = bytearray() if len(text) <= 64 else None
-                held = b""
-                async for chunk in telnyx.speech(self._http, text):
-                    held += chunk
-                    cut = len(held) - len(held) % 2  # whole samples only
-                    if cut:
-                        if not spoken:
-                            logger.info(f"speech first audio in {(time.monotonic() - began) * 1000:.0f} ms")
-                        spoken = True
-                        if clip is not None:
-                            if len(clip) + cut <= 3 * 2 * SPEAKING_RATE:
-                                clip.extend(held[:cut])
-                            else:
-                                clip = None
-                        yield TTSAudioRawFrame(held[:cut], SPEAKING_RATE, 1, context_id=context_id)
-                        held = held[cut:]
-                if not spoken:
-                    continue  # Empty or truncated before the first complete PCM sample.
-                if clip and not held:
-                    self._clips[text] = bytes(clip)
-                    if len(self._clips) > 32:
-                        self._clips.popitem(last=False)
-                return
-            except httpx.HTTPError as error:
-                logger.warning(f"Benedict failed: {error!r}")
-                if spoken:
-                    return  # half a sentence is better than repeating it in another voice
-        audio, rate = await asyncio.get_running_loop().run_in_executor(KOKORO, offline, text)
-        yield TTSAudioRawFrame(audio, rate, 1, context_id=context_id)
+        try:
+            audio = await asyncio.get_running_loop().run_in_executor(SPEAKER, speak, text)
+        except ValueError as error:  # nothing to pronounce, like an emoji, or far too long. It doesn't quote the text
+            logger.warning(f"say    nothing: {error}")
+            audio = bytes(SPEAKING_RATE // 5)  # 0.1 s of silence: he goes back to sleep only after speaking
+        logger.info(f"say    {len(text)} characters | in {(time.monotonic() - began) * 1000:.0f} ms")
+        yield TTSAudioRawFrame(audio, SPEAKING_RATE, 1, context_id=context_id)

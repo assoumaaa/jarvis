@@ -1,4 +1,4 @@
-"""The voice pieces around Pipecat: the wake gate, the status, the prompt, the speaker and Benedict."""
+"""The voice pieces around Pipecat: the wake gate, the status, the prompt, the speaker and his voice."""
 
 import asyncio
 import contextlib
@@ -9,7 +9,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
-import httpx
+import numpy as np
 from pipecat.audio.vad.vad_analyzer import VADState
 from pipecat.frames.frames import (
     BotStartedSpeakingFrame,
@@ -34,7 +34,7 @@ from jarvis_app.agent import deadline, prompt, runner
 from jarvis_app.agent.registry import Tools
 from jarvis_app.settings import FRAME, HEARING_RATE, SPEAKING_RATE
 from jarvis_app.tools import switchbot, tv
-from jarvis_app.voice import audio, services, wake
+from jarvis_app.voice import audio, pipeline, services, wake
 from jarvis_app.voice.status import Status
 
 
@@ -352,60 +352,32 @@ class Speaker(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(levels, [100])
 
 
-class Benedict(unittest.IsolatedAsyncioTestCase):
-    async def say(self, speech):
-        tts = services.BenedictTTS(http=None)
-        with (
-            patch.object(services.telnyx, "speech", speech),
-            patch.object(services, "offline", return_value=(b"kokoro", 24000)),
-        ):
-            return [frame.audio async for frame in tts.run_tts("Evening, sir.", "context")]
+class Speech(unittest.IsolatedAsyncioTestCase):
+    async def say(self, infer):
+        with patch.object(services, "voice", return_value=Mock(infer=infer)):
+            return [frame async for frame in services.NeuTTS().run_tts("Evening, sir.", "context")]
 
-    async def test_reuse_only_complete_audio_with_the_current_context(self):
-        attempts = []
+    async def test_a_sentence_is_louder_but_never_clips(self):
+        (frame,) = await self.say(Mock(return_value=np.array([0, 0.25, -1], np.float32)))
+        quiet, half, full = struct.unpack("<3h", frame.audio)
+        self.assertEqual((quiet, frame.context_id), (0, "context"))
+        self.assertGreater(half, 0.25 * 32767)
+        self.assertGreater(full, -32767)
 
-        async def speech(http, text):
-            attempts.append(text)
-            yield b"ab"
-            if len(attempts) == 1:
-                raise httpx.ReadError("interrupted")
-            yield b"cd"
+    async def test_nothing_to_pronounce_is_a_moment_of_silence(self):  # speech ending is what sends him to sleep
+        (frame,) = await self.say(Mock(side_effect=ValueError("nothing to say")))
+        self.assertFalse(any(frame.audio))
 
-        tts = services.BenedictTTS(http=None)
-        with patch.object(services.telnyx, "speech", speech):
-            for context, expected in (("first", b"ab"), ("second", b"abcd"), ("third", b"abcd")):
-                frames = [frame async for frame in tts.run_tts("Click sent.", context)]
-                self.assertEqual(b"".join(f.audio for f in frames), expected)
-                self.assertTrue(all(f.context_id == context for f in frames))
-        self.assertEqual(len(attempts), 2)
 
-    async def test_empty_or_short_stream_retries_then_uses_local_voice(self):
-        chunks = iter([b"", b"ab", b"z", b""])
-
-        async def speech(http, text):
-            yield next(chunks)
-
-        self.assertEqual(await self.say(speech), [b"ab"])
-        self.assertEqual(await self.say(speech), [b"kokoro"])
-
-    async def test_odd_chunks_are_joined_into_whole_samples(self):
-        async def speech(http, text):
-            for chunk in (b"\1\2\3", b"\4\5", b"\6"):
-                yield chunk
-
-        self.assertEqual(await self.say(speech), [b"\1\2", b"\3\4", b"\5\6"])
-
-    async def test_one_refusal_is_retried_and_two_fall_back_to_kokoro(self):
-        attempts = []
-
-        async def speech(http, text):
-            attempts.append(text)
-            if len(attempts) < 3:
-                raise httpx.HTTPStatusError("403", request=None, response=None)
-            yield b"\1\2"
-
-        self.assertEqual(await self.say(speech), [b"kokoro"])
-        self.assertEqual(await self.say(speech), [b"\1\2"])
+class Failing(unittest.IsolatedAsyncioTestCase):
+    async def test_only_the_models_failures_are_spoken_and_every_one_is(self):
+        voice = Mock(worker=Mock(queue_frame=AsyncMock()))
+        for processor, error in ((Mock(), "401"), (voice.llm, "401"), (voice.llm, "timeout"), (voice.llm, "timeout")):
+            await pipeline.Voice.failed(
+                voice, None, SimpleNamespace(processor=processor, category="", exception=None, error=error)
+            )
+        said = [call.args[0].text for call in voice.worker.queue_frame.await_args_list]
+        self.assertEqual(said, [pipeline.REFUSED, pipeline.UNREACHABLE, pipeline.UNREACHABLE])
 
 
 if __name__ == "__main__":

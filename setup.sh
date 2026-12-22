@@ -21,9 +21,6 @@ base=https://github.com/dscripka/openWakeWord/releases/download/v0.5.1
 fetch_model embedding_model.onnx 70d164290c1d095d1d4ee149bc5e00543250a7316b59f31d056cff7bd3075c1f "$base"
 fetch_model melspectrogram.onnx ba2b0e0f8b7b875369a2c89cb13360ff53bac436f2895cced9f479fa65eb176f "$base"
 fetch_model hey_jarvis_v0.1.onnx 94a13cfe60075b132f6a472e7e462e8123ee70861bc3fb58434a73712ee0d2cb "$base"
-base=https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0
-fetch_model kokoro-v1.0.onnx 7d5df8ecf7d4b1878015a32686053fd0eebe2bc377234608764cc0ef3636a6c5 "$base"
-fetch_model voices-v1.0.bin bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d "$base"
 mkdir -p cohere-transcribe-2.0
 cd cohere-transcribe-2.0
 base=https://huggingface.co/mlx-community/cohere-transcribe-2.0-8bit/resolve/062c60e1cbad7fdb2591235b569fb8ba6b709f8b
@@ -32,6 +29,14 @@ fetch_model processor_config.json c6b8badb39b4621af0348edf9c2fca088ff178d8b6e664
 fetch_model tokenizer.json e1d0e811976d86979b8d4320d26b52c626b45588b1d9bb39846613bdb054fee5 "$base"
 fetch_model model.safetensors e9b0b6e871d69f3a79567a335775d1db33cf88c5cfec6f90f2f0f2bdb43f8571 "$base"
 cd ../..
+if [ ! -d .models/neutts-mini-1 ]; then  # his voice: free, but you accept its terms with a Hugging Face account
+  .venv/bin/hf download neuphonic/neutts-mini-1 --revision 0d00c58515ae2063ef41a9781a64005a0bab6ed0 \
+    --exclude "japanese/*" --local-dir .models/neutts-mini-1.partial || {
+    echo "Accept the terms at https://huggingface.co/neuphonic/neutts-mini-1, run .venv/bin/hf auth login, then ./setup.sh"
+    exit 1
+  }
+  mv .models/neutts-mini-1.partial .models/neutts-mini-1
+fi
 state=$(.venv/bin/python -c "from jarvis_app.settings import STATE; print(STATE)")
 mkdir -p "$state"
 swiftc -O macos/audio/main.swift -o "$state/jarvis-audio"  # the microphone and speaker helper

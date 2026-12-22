@@ -1,13 +1,12 @@
 """Jarvis's voice: one Pipecat pipeline from the microphone to the speaker.
 
-    microphone → wake gate → Transcribe → user turn → prompt → DeepSeek → Benedict → speaker → assistant turn
+    microphone → wake gate → Transcribe → user turn → prompt → DeepSeek → NeuTTS → speaker → assistant turn
 
 Pipecat decides when you've finished (Silero VAD, Smart Turn, then the model's ● ◐ ○ marker), handles talking
 over Jarvis and notices when the conversation has gone quiet. This module wires Jarvis's own pieces into it.
 """
 
 import asyncio
-import time
 
 from loguru import logger
 from pipecat.adapters.llm.schemas.tools_schema import ToolsSchema
@@ -30,15 +29,16 @@ from ..agent.runner import Runner
 from ..providers import telnyx
 from ..settings import FOLLOW_UP, HEARING_RATE, HESITATION, SPEAKING_RATE, WAITS
 from . import audio
-from .services import BenedictTTS, TranscribeSTT, voice_detector
+from .services import NeuTTS, TranscribeSTT, voice_detector
 from .status import Status
 from .wake import Announce, Sleep, Toggle, WakeGate
 
 REFUSED = "Telnyx is refusing my requests, sir. The account may be out of credit."
+UNREACHABLE = "I couldn't reach my model, sir. Check the internet connection."
 
 
 class Voice:
-    def __init__(self, http, helper, display=None):
+    def __init__(self, helper, display=None):
         self.loop = asyncio.get_running_loop()
         self.context = LLMContext()
         self.runner = Runner(Tools([]))
@@ -48,7 +48,7 @@ class Voice:
 
         self.llm = OpenAILLMService(
             api_key=telnyx.key() or "missing",
-            base_url=f"{telnyx.API}/ai",
+            base_url=telnyx.API,
             function_call_timeout_secs=TIMEOUT,
             settings=OpenAILLMService.Settings(
                 model=telnyx.MODEL,
@@ -87,7 +87,7 @@ class Voice:
                 user,
                 Prompt(on_request=self.runner.reset),
                 self.llm,
-                BenedictTTS(http),
+                NeuTTS(),
                 audio.Speaker(helper, on_level=self.status.show if display else None, name="speaker"),
                 assistant,
             ]
@@ -127,8 +127,7 @@ class Voice:
         asyncio.run_coroutine_threadsafe(self.worker.queue_frame(frame), self.loop)
 
     async def failed(self, worker, error):
-        logger.warning(f"error  {error.error}")
-        refused = any(code in str(error.error) for code in ("401", "402", "403", "insufficient", "credit"))
-        if refused and time.monotonic() - self.refused > 60:
-            self.refused = time.monotonic()
-            await self.worker.queue_frame(TTSSpeakFrame(REFUSED, append_to_context=False))
+        logger.warning(f"error  {error.processor}: {error.category} {type(error.exception).__name__}")
+        if error.processor is self.llm:  # always said: he goes back to sleep only after speaking
+            refused = any(code in str(error.error) for code in ("401", "402", "403", "insufficient", "credit"))
+            await self.worker.queue_frame(TTSSpeakFrame(REFUSED if refused else UNREACHABLE, append_to_context=False))

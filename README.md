@@ -2,8 +2,8 @@
 
 <p align="center">
 A hands-free voice assistant for macOS. Say <b>“Hey Jarvis”</b>, ask, and he answers out loud or gets it done.<br>
-Wake word and speech recognition run on your Mac.<br>
-Built on <a href="https://github.com/pipecat-ai/pipecat">Pipecat</a>, with <a href="https://telnyx.com">Telnyx</a> for the LLM and the voice.
+Wake word, speech recognition and his voice run on your Mac.<br>
+Built on <a href="https://github.com/pipecat-ai/pipecat">Pipecat</a>, with <a href="https://telnyx.com">Telnyx</a> for the LLM.
 </p>
 
 ---
@@ -61,10 +61,11 @@ flowchart LR
 | Speech to text | [Cohere Transcribe 2](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) turns what you said into text, also from across the room | Your Mac |
 | Turn-taking | Pipecat decides when you've finished (voice activity, [Smart Turn](https://github.com/pipecat-ai/smart-turn), then the model itself) and stops him when you talk over him | Your Mac |
 | LLM | DeepSeek V4.1 Flash answers, or calls one of the tools below | [Telnyx](https://telnyx.com) |
-| Text to speech | Telnyx's “Benedict” voice, streamed sentence by sentence. [Kokoro](https://github.com/thewh1teagle/kokoro-onnx) speaks offline if Telnyx can't | Telnyx (Kokoro on your Mac) |
+| Text to speech | [NeuTTS Mini 1](https://github.com/neuphonic/neutts) says each sentence as it's written, about a tenth of a second after | Your Mac |
 
-Your audio never leaves the Mac. Telnyx gets text: the conversation, what the tools found, your profile and the replies
-to speak.
+Microphone audio stays on your Mac. Telnyx receives the transcript, conversation, profile, saved preferences,
+and tool results including web text, and writes the replies. The default endpoint uses
+[latency-based routing](https://developers.telnyx.com/docs/inference/data-residency) without a region guarantee.
 
 ## Tools
 
@@ -127,7 +128,10 @@ You need:
 
 - **A Mac** with Xcode Command Line Tools (`xcode-select --install`). Speech recognition needs Apple silicon and
   about 2.5 GB of memory.
-- **A Telnyx API key**, for the LLM and the voice.
+- **A Telnyx API key**, for the LLM.
+- **A free Hugging Face account**, for his voice: accept the terms of
+  [NeuTTS Mini 1](https://huggingface.co/neuphonic/neutts-mini-1), then run `.venv/bin/hf auth login` when `setup.sh` asks.
+  Its [license](https://github.com/neuphonic/neutts/blob/main/LICENSE) limits large commercial use.
 - **A microphone and speaker that cancel echo**: any USB conference speakerphone, or headphones. Otherwise Jarvis hears
   himself through the speaker.
 
@@ -160,7 +164,26 @@ button. The [Jarvis icon](assets/jarvis-icon.png) is available for custom launch
 | His personality and rules | [`config/instructions.md`](jarvis_app/config/instructions.md) |
 | Names he mishears | `words` in your profile: the LLM uses them to work out what you meant |
 | Wake-word sensitivity, how long he waits for you to finish | [`settings.py`](jarvis_app/settings.py) |
-| The model or the voice | [`providers/telnyx.py`](jarvis_app/providers/telnyx.py), or swap in any [Pipecat service](https://docs.pipecat.ai) in [`voice/pipeline.py`](jarvis_app/voice/pipeline.py) |
+| His voice | `VOICE` and its loudness, `VOICE_GAIN`, in [`settings.py`](jarvis_app/settings.py), or [one of your own](#his-voice) |
+| The model | [`providers/telnyx.py`](jarvis_app/providers/telnyx.py), or swap in any [Pipecat service](https://docs.pipecat.ai) in [`voice/pipeline.py`](jarvis_app/voice/pipeline.py) |
+
+### His voice
+
+He can speak in any voice you have permission to copy, from 5 to 8 seconds of clean speech and the exact words said in it.
+Make the voice once with `.venv/bin/python`, then restart him:
+
+```python
+from pathlib import Path
+from neutts import NeuTTSMini
+
+mine = Path.home() / "Library/Application Support/JarvisMini/voice"
+words = "Every word said in the recording."
+model = NeuTTSMini(".models/neutts-mini-1", telemetry=False)
+model.add_voice("mine", "recording.wav", words, save_as=f"{mine}.mtv")
+mine.with_suffix(".txt").write_text(words)
+```
+
+Delete `voice.mtv` to go back.
 
 ## Project layout
 

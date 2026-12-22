@@ -5,5 +5,5 @@ websockets==17.4
 mlx-audio==0.6.13
 pydantic==2.14.4
 httpx==0.29.0
-kokoro-onnx==0.6.1
+neutts==2.0.0
 pipecat-ai[silero]==1.19.0
