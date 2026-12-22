@@ -1,10 +1,13 @@
 """Runs the model's tool calls: speaks a few words while a tool works, and stops a request that needs too many."""
 
 import asyncio
+import time
 
 from loguru import logger
 from pipecat.frames.frames import FunctionCallResultProperties, TTSSpeakFrame
 from pipecat.services.llm_service import FunctionCallParams
+
+from .registry import Receipt
 
 CALLS = 8  # per request, one a round: a runaway loop costs Telnyx credit
 TOO_MANY = "I've stopped there, sir. That was taking too many steps."
@@ -19,23 +22,37 @@ class Runner:
     def reset(self):
         """A new request."""
         self.calls, self.said = 0, ""
+        self.completed = []
+        self.replies = []
 
     async def call(self, params: FunctionCallParams):
         name, args = params.function_name, dict(params.arguments or {})
         say = str(args.pop("say", "")).strip()
+        more = args.pop("more_actions", False) is True
         self.calls += 1
         if self.calls > CALLS:
             logger.warning(f"tool   stopped after {CALLS} calls")
             await self.speak(params.llm, TOO_MANY)
             return await params.result_callback("Stopped: too many steps.", properties=NO_REPLY)
-        if say and say != self.said:  # once: a retry often brings the same words
+        if (name, args) in self.completed:
+            return await params.result_callback("Already handled. Do not repeat this action.")
+        if say and not self.said and self.tools.allows_say(name):
             self.said = say
             await self.speak(params.llm, say)
-        try:  # in a thread: if the user talks over him or it times out, the action still finishes
+        started = time.monotonic()
+        try:
             result = await asyncio.to_thread(self.tools.run, name, args)
         except Exception as error:  # whatever went wrong, the model should know and say so
             result = f"Tool error: {error!r}"[:300]
-        logger.info(f"tool   {name} {args} -> {(result or '')[:100]!r}")
+        elapsed = (time.monotonic() - started) * 1000
+        logger.info(f"tool   {name} {elapsed:.0f} ms {args} -> {str(result or '')[:100]!r}")
+        if isinstance(result, Receipt):
+            self.completed.append((name, args))
+            self.replies.append(result.spoken)
+            if more:
+                return await params.result_callback(result.context)
+            await self.speak(params.llm, " ".join(self.replies))
+            return await params.result_callback(result.context, properties=NO_REPLY)
         if result is None:
             return await params.result_callback("Done, in silence.", properties=NO_REPLY)
         await params.result_callback(result[:4000])

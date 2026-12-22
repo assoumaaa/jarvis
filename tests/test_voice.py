@@ -142,6 +142,18 @@ class Running(unittest.IsolatedAsyncioTestCase):
         self.runner.reset()  # a new request
         self.assertEqual((await self.call(run, say="On it, sir."))[0], ["On it, sir."])
 
+    async def test_submission_acknowledged_once_without_another_model_turn(self):
+        self.runner.tools = Mock(run=Mock(return_value=runner.Receipt("Thread abc", "Sent to T3.")))
+        self.runner.tools.allows_say.return_value = False
+        llm, callback = Mock(push_frame=AsyncMock()), AsyncMock()
+        await self.runner.call(
+            SimpleNamespace(
+                arguments={"say": "Checking your tabs."}, function_name="t3", llm=llm, result_callback=callback
+            )
+        )
+        self.assertEqual([c.args[0].text for c in llm.push_frame.await_args_list], ["Sent to T3."])
+        callback.assert_awaited_once_with("Thread abc", properties=runner.NO_REPLY)
+
     async def test_a_failing_tool_is_reported_and_a_silent_one_ends_it(self):
         _, result = await self.call(Mock(side_effect=AttributeError("no such lamp")))
         self.assertIn("no such lamp", result.args[0])

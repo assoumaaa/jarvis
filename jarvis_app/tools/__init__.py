@@ -21,5 +21,6 @@ def load(jarvis):
         if hasattr(module, "available") and not module.available():
             logger.info(f"tool   {name} isn't set up on this Mac")
             continue
+
         functions.append(module.create(jarvis) if hasattr(module, "create") else getattr(module, name))
     return functions
