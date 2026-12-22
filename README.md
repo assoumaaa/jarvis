@@ -1,10 +1,9 @@
-<p align="center"><img src="assets/icon.svg" width="88" height="88" alt=""></p>
-
-<h1 align="center">Jarvis</h1>
+<h1 align="center"><img src="assets/jarvis.png" width="100%" alt="Jarvis"></h1>
 
 <p align="center">
 A hands-free voice assistant for macOS. Say <b>“Hey Jarvis”</b>, ask, and he answers out loud or gets it done.<br>
-Wake word and speech recognition run on your Mac. Built on <a href="https://github.com/pipecat-ai/pipecat">Pipecat</a>.
+Wake word and speech recognition run on your Mac.<br>
+Built on <a href="https://github.com/pipecat-ai/pipecat">Pipecat</a>, with <a href="https://telnyx.com">Telnyx</a> for the LLM and the voice.
 </p>
 
 ---
