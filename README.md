@@ -114,9 +114,15 @@ Jarvis can select it by ID in the background. Some sites detach and remain unava
 
 ### SwitchBot AC setup
 
-In `~/Library/Application Support/JarvisMini/switchbot/`, put the Bot device ID in `bot` and the SwitchBot
-API credentials in `credentials.json` as a two-element JSON array, token first and secret second.
-Keep both files private to your macOS user and restart Jarvis. “AC on” and “AC off” press the same button.
+Add the Bot's device ID and your SwitchBot token and secret to the Keychain, then restart Jarvis:
+
+```sh
+security add-generic-password -a jarvis -s jarvis-switchbot-bot -w
+security add-generic-password -a jarvis -s jarvis-switchbot-token -w
+security add-generic-password -a jarvis -s jarvis-switchbot-secret -w
+```
+
+“AC on” and “AC off” press the same button.
 Jarvis cannot tell whether the AC is on. Check it before repeating an unconfirmed command.
 
 ### Samsung TV setup
@@ -171,9 +177,22 @@ security add-generic-password -a jarvis -s jarvis-telnyx-api-key -w    # paste y
 ./jarvis                   # say “Hey Jarvis”, or press Enter to talk
 ```
 
-Everything of yours stays out of this folder, in `~/Library/Application Support/JarvisMini`: your profile, lamps, timers,
-music links, notes and the log. For lamps, add a Govee key the same way (`-s jarvis-govee-api-key`) and put a `lamps.json` there, like
-[`config/lamps.example.json`](jarvis_app/config/lamps.example.json).
+### Keys and settings
+
+Only the Telnyx key is required. Nothing of yours is stored in this folder, so there's no `.env` to fill in or leak.
+
+| What | Where |
+| --- | --- |
+| Telnyx key | Keychain, as `jarvis-telnyx-api-key`, or `TELNYX_API_KEY` in the environment |
+| Govee key | Keychain, as `jarvis-govee-api-key` |
+| SwitchBot device ID and keys | Keychain: [the commands](#switchbot-ac-setup) |
+| Your name, city and places | `./jarvis profile` |
+| Lamps | `lamps.json`, like [`config/lamps.example.json`](jarvis_app/config/lamps.example.json) |
+| Playlists | `spotify.json`: [an example](#music) |
+| His voice, volume and wait times | [`settings.py`](jarvis_app/settings.py) |
+
+The two `.json` files go in `~/Library/Application Support/JarvisMini`, where he also keeps timers, notes and the log.
+To add a key: `security add-generic-password -a jarvis -s NAME -w`, then paste it when asked.
 
 ### Menu bar app
 

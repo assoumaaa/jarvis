@@ -31,7 +31,7 @@ class Case(unittest.TestCase):
     def setUp(self):
         self.state = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(patch.object(store, "STATE", self.state))
-        self.enterContext(patch("jarvis_app.tools.switchbot.CONFIG", self.state / "switchbot"))
+        self.enterContext(patch("jarvis_app.tools.switchbot.keys", return_value=[None]))
         self.enterContext(patch.object(profile, "FILE", self.state / "profile.json"))
         self.enterContext(patch("jarvis_app.tools.spotify.available", return_value=False))
         store.save("lamps.json", LAMPS)
@@ -54,11 +54,8 @@ class Loading(Case):
             self.assertEqual(list(self.load().functions), ["ignore", "mac", "memory", "standby", "timer"])
 
     def test_configured_switchbot_is_a_single_action(self):
-        config = self.state / "switchbot"
-        config.mkdir()
-        for name in ("credentials.json", "bot"):
-            (config / name).touch()
-        schemas = {s.name: s for s in self.load().schemas()}
+        with patch("jarvis_app.tools.switchbot.keys", return_value=["bot", "token", "secret"]):
+            schemas = {s.name: s for s in self.load().schemas()}
         self.assertEqual(set(schemas["switchbot"].properties), {"more_actions"})
         self.assertFalse(schemas["switchbot"].required)
 

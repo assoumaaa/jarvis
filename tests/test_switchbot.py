@@ -3,9 +3,7 @@
 import base64
 import hmac
 import json
-import tempfile
 import unittest
-from pathlib import Path
 from unittest.mock import patch
 
 import httpx
@@ -15,10 +13,7 @@ from jarvis_app.tools import switchbot as bot
 
 class ACToggleTest(unittest.TestCase):
     def setUp(self):
-        self.config = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        (self.config / "bot").write_text("example\n")
-        (self.config / "credentials.json").write_text('["token", "secret"]')
-        self.enterContext(patch.object(bot, "CONFIG", self.config))
+        self.keys = self.enterContext(patch.object(bot, "keys", return_value=["example", "token", "secret"]))
         self.sent = []
         self.response = httpx.Response(200, json={"statusCode": 100})
         client = self.enterContext(httpx.Client(transport=httpx.MockTransport(self.handle)))
@@ -69,9 +64,7 @@ class ACToggleTest(unittest.TestCase):
         self.assertFalse(self.sent)
         self.assertEqual(bot.switchbot().spoken, "Click sent.")
 
-    def test_invalid_credentials_do_not_send_any_command(self):
-        for keys in (["token", None], ["token"], {"token": "x", "secret": "y"}, "ab"):
-            with self.subTest(keys=keys):
-                (self.config / "credentials.json").write_text(json.dumps(keys))
-                self.assertIn("unconfirmed", bot.switchbot().context)
-                self.assertFalse(self.sent)
+    def test_a_missing_key_leaves_the_tool_out(self):
+        self.assertTrue(bot.available())
+        self.keys.return_value = ["example", "token", None]
+        self.assertFalse(bot.available())

@@ -1,8 +1,8 @@
 """One SwitchBot press toggles the AC. Its power state is unknowable from the Bot."""
 
 import base64
+import functools
 import hmac
-import json
 import time
 import uuid
 from threading import Lock
@@ -11,27 +11,26 @@ import httpx
 
 from ..agent.deadline import remaining
 from ..agent.registry import Receipt, no_preamble
-from ..settings import STATE
+from ..settings import secret
 
-CONFIG = STATE / "switchbot"
 PRESS = {"command": "press", "parameter": "default", "commandType": "command"}
 _pressing = Lock()
 
 
+@functools.cache
+def keys():
+    return [secret(f"jarvis-switchbot-{name}") for name in ("bot", "token", "secret")]
+
+
 def available():
-    return all((CONFIG / name).is_file() for name in ("credentials.json", "bot"))
+    return all(keys())
 
 
 def _press():
-    bot = (CONFIG / "bot").read_text().strip()
-    keys = json.loads((CONFIG / "credentials.json").read_text())
-    if not bot or not isinstance(keys, list) or not all(isinstance(key, str) and key for key in keys):
-        raise ValueError("Incomplete SwitchBot configuration")
-
-    token, secret = keys
+    bot, token, key = keys()
     timestamp = str(time.time_ns() // 1_000_000)
     nonce = str(uuid.uuid4())
-    digest = hmac.digest(secret.encode(), f"{token}{timestamp}{nonce}".encode(), "sha256")
+    digest = hmac.digest(key.encode(), f"{token}{timestamp}{nonce}".encode(), "sha256")
     response = httpx.post(
         f"https://api.switch-bot.com/v1.1/devices/{bot}/commands",
         headers={"Authorization": token, "t": timestamp, "nonce": nonce, "sign": base64.b64encode(digest).decode()},
