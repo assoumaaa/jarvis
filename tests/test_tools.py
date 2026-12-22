@@ -417,6 +417,7 @@ class Timer(Case):
         self.rung = []
         self.now = 1000.0
         self.enterContext(patch.object(timer.time, "time", side_effect=lambda: self.now))
+        self.enterContext(patch.object(timer, "osa", return_value=""))  # no reminders, and never the real ones
         self.timers = timer.Timers(self.rung.append)
 
     def test_a_timer_rings_once_with_its_name(self):
@@ -428,7 +429,7 @@ class Timer(Case):
         self.timers.check()
         self.timers.check()
         self.assertEqual(self.rung, ["Sir, your pasta timer is done."])
-        self.assertEqual(self.timers.timer("list"), "No timers.")
+        self.assertIn("Timers: none.", self.timers.timer("list"))
 
     def test_a_restart_keeps_them(self):
         self.timers.timer("set", 60, "tea")
@@ -437,20 +438,67 @@ class Timer(Case):
         later = timer.Timers(self.rung.append)
         later.check()
         self.assertEqual(self.rung, ["Sir, your tea timer finished 2 min 0 s ago."])
-        self.assertEqual(later.timer("list"), "pasta: 7 min 0 s left.")
+        self.assertIn("Timers: pasta: 7 min 0 s left.", later.timer("list"))
 
     def test_one_without_a_label_is_named_by_its_length(self):
         self.timers.timer("set", 600)
         self.timers.timer("set", 90)
-        self.assertEqual(self.timers.timer("list"), "10-minute: 10 min 0 s left. 90-second: 1 min 30 s left.")
-        self.assertEqual(self.timers.timer("cancel", label="10-Minute"), "Cancelled: 10-minute.")
-        self.assertEqual(self.timers.timer("cancel"), "Cancelled: 90-second.")
-        self.assertEqual(self.timers.timer("cancel"), "No such timer running.")
+        self.assertIn("10-minute: 10 min 0 s left. 90-second: 1 min 30 s left.", self.timers.timer("list"))
+        self.assertEqual(self.timers.timer("cancel", label="10-Minute"), "Cancelled timers: 10-minute.")
+        self.assertEqual(self.timers.timer("cancel"), "Cancelled timers: 90-second.")
+        self.assertEqual(self.timers.timer("cancel"), "No such timer is running.")
 
     def test_its_arguments_are_checked(self):
         checked = Tools([self.timers.timer])
         self.assertTrue(checked.run("timer", {"action": "set", "seconds": -5}).startswith("Invalid timer arguments"))
-        self.assertEqual(checked.run("timer", {"action": "set"}), "Ask how long the timer should be.")
+        self.assertEqual(checked.run("timer", {"action": "set"}), "Not set. Ask when, or for how long.")
+
+    def test_a_reminder_goes_to_the_phone_and_only_success_is_called_set(self):
+        with patch.object(timer, "run", return_value=done()) as run:
+            self.assertIn("The phone will ring", self.timers.timer("set", label="Call the bank", at="2999-01-31T09:00"))
+            self.assertEqual(store.load("reminder.json", {}), {"title": "Call the bank", "at": "2999-01-31 09:00"})
+            run.return_value = Mock(returncode=1, stderr="No such shortcut")
+            said = self.timers.timer("set", label="Call the bank", at="2999-01-31T09:00")
+            self.assertEqual(said, "Not set. No such shortcut")
+            run.reset_mock()
+            for at in ("tomorrow", "2020-01-31T09:00", "2020-01-31T09:00Z"):
+                self.assertNotIn("Set for", self.timers.timer("set", label="bins", at=at))
+            with patch.object(store, "save", return_value=False):  # or the last reminder would be set again
+                self.assertIn("Not set", self.timers.timer("set", label="bins", at="2999-01-31T09:00"))
+            run.assert_not_called()
+
+    def test_cancelling_a_timer_never_deletes_a_reminder(self):
+        self.timers.timer("set", 60, "laundry")
+        with patch.object(timer, "osa") as osa:
+            self.assertEqual(self.timers.timer("cancel", label="Laundry"), "Cancelled timers: laundry.")
+            self.assertEqual(self.timers.timer("cancel", label="Laundry"), "No such timer is running.")
+            osa.assert_not_called()
+
+    def test_cancelling_a_reminder_needs_one_clear_match_and_stops_no_timer(self):
+        self.timers.timer("set", 60, "laundry")
+        with patch.object(timer, "osa", return_value="0") as osa:
+            self.assertEqual(self.timers.timer("cancel_reminder"), "Ask which one.")
+            osa.assert_not_called()
+            self.assertIn("None by that name", self.timers.timer("cancel_reminder", label='Say "hi"'))
+            self.assertIn(r'name is "Say \"hi\"")', osa.call_args.args[0])
+            osa.return_value = "2"
+            self.assertIn("Nothing cancelled", self.timers.timer("cancel_reminder", label="Laundry"))
+            osa.return_value = "1"
+            said = self.timers.timer("cancel_reminder", label="Laundry")
+            self.assertEqual(said, "Cancelled the Laundry reminder.")
+        self.assertIn("laundry: 1 min", self.timers.timer("list"))
+
+    def test_a_timer_can_ring_while_reminders_answers(self):
+        self.timers.timer("set", 60, "tea")
+        self.now += 60
+        with patch.object(timer, "osa", side_effect=lambda _: self.timers.check() or "1"):  # hangs if the lock is held
+            self.timers.timer("cancel_reminder", label="Bins")
+        self.assertEqual(self.rung, ["Sir, your tea timer is done."])
+
+    def test_timers_are_listed_even_if_reminders_cannot_be(self):
+        self.timers.timer("set", 60, "tea")
+        with patch.object(timer, "osa", side_effect=PermissionError("Allow Jarvis")):
+            self.assertIn("tea: 1 min 0 s left. Reminders", self.timers.timer("list"))
 
 
 class Memory(Case):

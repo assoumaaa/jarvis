@@ -16,6 +16,7 @@ Built on <a href="https://github.com/pipecat-ai/pipecat">Pipecat</a>, with <a hr
 | “Jarvis, open Spotify and put it on the left” | Opens apps, moves windows, runs Shortcuts |
 | “How long to the airport from home?” | Checks Google Maps in your browser and reads it out |
 | “Set a pasta timer for 8 minutes” | Chimes and tells you when it's done |
+| “Wake me up at 7” · “Remind me to call the bank at 5” | Rings your iPhone like an alarm, and shows in its Reminders |
 | “Play Relax” · “Louder” · “Skip this one” | Controls Spotify, and turns it down while you talk |
 | “Turn the desk lamp purple” | Controls Govee lights |
 | “Mute the TV and turn the AC off” | Mutes the TV and presses the AC toggle once |
@@ -73,7 +74,7 @@ and tool results including web text, and writes the replies. The default endpoin
 | Tool | What it does | Needs |
 | --- | --- | --- |
 | `mac` | Opens apps and links, runs AppleScript and Shortcuts, moves windows | — |
-| `timer` | Countdown timers, named or not. They survive a restart | — |
+| `timer` | Countdowns, spoken here and kept across a restart. Alarms and reminders, on your iPhone | For the iPhone: [a shortcut](#alarms-on-your-iphone) |
 | `spotify` | Plays what you've saved by name, pause, skip and volume | The Spotify app |
 | `browser` | Reads and uses pages in your browser: directions, prices, anything on screen | The Ardia browser and its `ardia` CLI |
 | `memory` | Keeps your preferences, and what worked, across restarts | — |
@@ -188,6 +189,19 @@ button. The [Jarvis icon](assets/jarvis-icon.png) is available for custom launch
 | Wake-word sensitivity, how long he waits for you to finish | [`settings.py`](jarvis_app/settings.py) |
 | His voice | `VOICE` and its loudness, `VOICE_GAIN`, in [`settings.py`](jarvis_app/settings.py), or [one of your own](#his-voice) |
 | The model | [`providers/telnyx.py`](jarvis_app/providers/telnyx.py), or swap in any [Pipecat service](https://docs.pipecat.ai) in [`voice/pipeline.py`](jarvis_app/voice/pipeline.py) |
+
+### Alarms on your iPhone
+
+They go into Apple Reminders as urgent ones, which ring through silent mode on iOS 26.2 or newer. Sign in to iCloud on
+the Mac with Reminders on. Then, in the Shortcuts app, make a shortcut named **Jarvis Alarm** with these actions:
+
+1. Get Dictionary from **Shortcut Input**
+2. Get Value for `title` in the Dictionary, then Get Value for `at` in the Dictionary
+3. Get Dates from the second value
+4. New Reminder: the first value, with **Alert** at the Dates, and **Urgent** ticked under its arrow
+5. Text: `set`
+
+Ask him for a reminder and choose **Always Allow** when macOS asks. To repeat one, open it on the phone.
 
 ### His voice
 
