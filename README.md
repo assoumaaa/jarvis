@@ -126,8 +126,9 @@ Keep credentials and private codes out of them.
 
 ### Browser tabs
 
-Web tasks use a separate Ardia session. Tab discovery returns IDs and hosts. If Ardia loses access to a tab,
-Jarvis can select it by ID in the background. Some sites detach and remain unavailable.
+Web tasks use a separate Ardia session, through an `ardia mcp` process kept running. Tab discovery returns IDs
+and hosts. If Ardia loses access to a tab, Jarvis can select it by ID in the background. Some sites detach and
+remain unavailable.
 
 ### SwitchBot AC setup
 

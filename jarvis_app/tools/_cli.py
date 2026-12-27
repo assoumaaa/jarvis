@@ -12,10 +12,21 @@ Args = Annotated[list[str], Field(min_length=1, max_length=32)]
 LIMIT = 3000
 
 
+def environment():
+    """Without the rest, which can hold keys."""
+    return {k: os.environ[k] for k in ("HOME", "USER", "PATH", "TMPDIR", "LANG", "LOGNAME") if k in os.environ}
+
+
 def run(cmd, *, input="", cwd=None, timeout=15):
-    env = {k: os.environ[k] for k in ("HOME", "USER", "PATH", "TMPDIR", "LANG", "LOGNAME") if k in os.environ}
     return subprocess.run(
-        cmd, input=input, env=env, cwd=cwd, timeout=remaining(timeout), check=False, capture_output=True, text=True
+        cmd,
+        input=input,
+        env=environment(),
+        cwd=cwd,
+        timeout=remaining(timeout),
+        check=False,
+        capture_output=True,
+        text=True,
     )
 
 

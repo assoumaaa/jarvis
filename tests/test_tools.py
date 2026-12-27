@@ -1,10 +1,13 @@
 """The model's tools, with every command, device and service mocked."""
 
 import json
+import sys
 import tempfile
 import threading
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -12,7 +15,7 @@ from jarvis_app import profile, store, tools
 from jarvis_app.agent import deadline, prompt
 from jarvis_app.agent.registry import Receipt, Tools
 from jarvis_app.providers import govee
-from jarvis_app.tools import _t3, browser, ignore, lamp, mac, memory, standby, t3, timer
+from jarvis_app.tools import _ardia, _t3, browser, ignore, lamp, mac, memory, standby, t3, timer
 
 LAMPS = [
     {"name": "Desk Lamp", "sku": "H1", "device": "AA", "kelvin": [2000, 9000]},
@@ -96,55 +99,163 @@ class Own(Case):
 
 
 @patch("jarvis_app.tools._cli.subprocess.run", return_value=done())
+@patch("jarvis_app.tools.browser.act", return_value=(True, "content"))
 class Browser(unittest.TestCase):
-    def test_page_commands_pass_through_without_a_shell(self, run):
-        browser.browser(["browse", "open", "https://www.google.com/maps/dir/?api=1&destination=Central+Park"])
-        browser.browser(["browse", "wait", "--text", " km"])
-        browser.browser(["tabs", "activate", "tab-3"])
+    def test_steps_run_in_order_and_give_the_last_result(self, act, run):
+        act.side_effect = [(True, "opened"), (True, "km"), (True, "18 min")]
+        maps = "https://www.google.com/maps/dir/?api=1&destination=Central+Park"
+        steps = [["browse", "open", maps], ["wait", "--text", " km"], ["read"]]
+        self.assertEqual(browser.browser(steps), "18 min")
         self.assertEqual(
-            run.call_args_list[0].args[0],
-            [*browser.SESSION, "open", "https://www.google.com/maps/dir/?api=1&destination=Central+Park"],
+            [c.args for c in act.call_args_list],
+            [("open", maps), ("wait", "--text", " km", "--timeout", "3500"), ("read",)],
         )
-        self.assertTrue(all(c.args[0][0] == "ardia" and "shell" not in c.kwargs for c in run.call_args_list))
+        run.assert_not_called()
 
-    def test_a_page_command_without_browse_still_runs(self, run):
-        browser.browser(["open", "https://www.google.com/maps/dir/?api=1&destination=Central+Park"])
-        self.assertEqual(
-            run.call_args.args[0],
-            [*browser.SESSION, "open", "https://www.google.com/maps/dir/?api=1&destination=Central+Park"],
-        )
+    def test_a_failed_step_stops_the_rest(self, act, run):
+        act.return_value = (False, "Unknown ref: e9")
+        result = browser.browser([["click", "@e9"], ["read"]])
+        self.assertIn("Unknown ref", result)
+        self.assertNotIn("don't repeat", result)
+        act.assert_called_once()
 
-    def test_tabs_only_show_ids_and_hosts(self, run):
+    def test_a_later_failure_says_the_earlier_steps_are_done(self, act, run):
+        act.side_effect = [(True, "clicked"), (False, "Unknown ref: e9")]
+        result = browser.browser([["click", "@e3"], ["click", "@e9"], ["read"]])
+        self.assertIn("Step 2 failed", result)
+        self.assertIn("don't repeat", result)
+        self.assertEqual(act.call_count, 2)
+
+    def test_tabs_only_show_ids_and_hosts(self, act, run):
         tab = {"id": "tab-123", "url": "https://example.org/user?token=secret", "title": "Login code 123456"}
         run.return_value = done(json.dumps({"windows": [{"spaces": [{"tabs": [tab]}]}]}))
-        for args in (["tabs"], ["tabs", "--flat"], ["tabs", "--json"], ["browse", "tab", "list"]):
-            self.assertEqual(browser.browser(args), "tab-123 example.org")
+        for step in (["tabs"], ["tabs", "--flat"], ["tabs", "--json"], ["browse", "tab", "list"]):
+            self.assertEqual(browser.browser([step]), "tab-123 example.org")
 
-    def test_tab_selection_stays_in_the_background(self, run):
-        run.side_effect = [done("secret title"), done("button"), done("content")]
-        self.assertEqual(browser.browser(["browse", "tab", "tab-1"]), "button")
-        self.assertEqual(browser.browser(["read"]), "content")
-        self.assertEqual(
-            [c.args[0] for c in run.call_args_list],
-            [[*browser.SESSION, "tab", "tab-1"], [*browser.SESSION, "snapshot", "-i"], [*browser.SESSION, "read"]],
-        )
+    def test_a_failed_tab_list_stops_the_rest(self, act, run):
+        run.return_value = Mock(returncode=1, stderr="No Ardia", stdout="")
+        self.assertIn("Step 1 failed", browser.browser([["tabs"], ["click", "@e1"]]))
+        act.assert_not_called()
 
-    def test_a_lost_target_never_reads_the_previous_tab(self, run):
-        run.return_value = Mock(returncode=1, stderr="Ardia detached this tab", stdout="")
-        self.assertIn("unavailable", browser.browser(["tab", "tab-3"]))
-        run.assert_called_once()
-        self.assertIn("Do not repeat", browser.browser(["open", "https://example.com"]))
+    def test_a_lost_connection_still_says_what_was_done(self, act, run):
+        act.side_effect = [(True, "clicked"), ConnectionError("stopped")]
+        result = browser.browser([["click", "@e3"], ["click", "@e4"], ["read"]])
+        self.assertIn("Step 2 failed", result)
+        self.assertIn("don't repeat", result)
+        self.assertIn("may have worked", result)
+        self.assertEqual(act.call_count, 2)
 
-    def test_wait_is_bounded_and_cannot_run_scripts(self, run):
-        browser.browser(["wait", "--text", "Example"])
-        self.assertEqual(run.call_args.args[0][-2:], ["--timeout", "3500"])
-        self.assertIn("Refused", browser.browser(["wait", "--fn", "location.href"]))
-        run.assert_called_once()
+    def test_activating_a_tab_goes_through_the_cli(self, act, run):
+        browser.browser([["tabs", "activate", "tab-3"]])
+        self.assertEqual(run.call_args.args[0], ["ardia", "tabs", "activate", "tab-3"])
+        act.assert_not_called()
 
-    def test_scripts_and_local_files_are_refused(self, run):
-        for args in (["browse", "eval", "document.cookie"], ["browse", "cookies"], ["tabs", "open", "file:///etc"]):
-            self.assertIn("Refused", browser.browser(args))
+    def test_tab_selection_never_shows_its_title(self, act, run):
+        act.side_effect = [(True, "secret title"), (True, "button")]
+        self.assertEqual(browser.browser([["browse", "tab", "tab-1"]]), "button")
+        self.assertEqual([c.args for c in act.call_args_list], [("tab", "tab-1"), ("snapshot", "-i")])
+
+    def test_a_lost_target_never_reads_the_previous_tab(self, act, run):
+        act.return_value = (False, "Ardia detached this tab")
+        self.assertIn("unavailable", browser.browser([["tab", "tab-3"], ["read"]]))
+        act.assert_called_once()
+        self.assertIn("Do not repeat", browser.browser([["open", "https://example.com"]]))
+
+    def test_one_refused_step_means_none_run(self, act, run):
+        for step in (
+            ["browse", "eval", "document.cookie"],
+            ["browse", "cookies"],
+            ["batch", '["eval","document.cookie"]'],
+            ["wait", "--fn", "location.href"],
+            ["tabs", "open", "file:///etc"],
+            ["browse"],
+        ):
+            self.assertIn("Refused", browser.browser([["open", "https://example.com"], step]))
+        act.assert_not_called()
         run.assert_not_called()
+
+
+FAKE = """
+import json, os, sys, time
+for line in sys.stdin:
+    m = json.loads(line)
+    if m["method"] == "initialize":
+        result = {}
+    elif m["method"] == "tools/call":
+        command = m["params"]["arguments"]["command"]
+        if command == "hang":
+            time.sleep(30)
+        if command == "die":
+            sys.exit()
+        text = f"{command} {os.getpid()} {'TELNYX_API_KEY' in os.environ}"
+        result = {"content": [{"type": "text", "text": text}], "isError": command == "bad"}
+    else:
+        continue
+    print(json.dumps({"method": "notifications/message"}))
+    print(json.dumps({"id": m["id"], "result": result}), flush=True)
+"""
+
+
+class ArdiaServer(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(_ardia, "COMMAND", [sys.executable, "-c", FAKE]))
+        self.enterContext(patch.object(_ardia, "_server", None))
+        self.enterContext(patch.dict("os.environ", TELNYX_API_KEY="secret"))
+        self.addCleanup(self.stop)
+
+    def stop(self):
+        if server := _ardia._server:
+            server.close()
+
+    def test_one_process_serves_every_command_and_sees_no_keys(self):
+        ok, first = _ardia.act("read")
+        self.assertTrue(ok)
+        self.assertTrue(first.endswith("False"))
+        self.assertEqual(_ardia.act("read"), (True, first))
+        self.assertFalse(_ardia.act("bad")[0])
+
+    def test_it_starts_again_after_stopping_without_repeating_the_command(self):
+        first = _ardia.act("read")
+        with self.assertRaises(ConnectionError):
+            _ardia.act("die")
+        second = _ardia.act("read")
+        self.assertNotEqual(second, first)
+        _ardia._server.process.kill()  # while nobody was asking
+        _ardia._server.process.wait()
+        self.assertNotIn(_ardia.act("read"), (first, second))
+
+    def test_a_cancelled_request_stops_waiting_and_the_next_one_works(self):
+        with ThreadPoolExecutor(1) as pool, deadline.tool_budget():
+            budget = deadline._current.get()
+            waiting = pool.submit(copy_context().run, _ardia.act, "hang")
+            time.sleep(0.3)
+            self.assertFalse(waiting.done())
+            budget.end = 0
+            with self.assertRaises(TimeoutError):
+                waiting.result(5)
+        self.assertTrue(_ardia.act("read")[0])
+
+    def test_cancelling_as_it_starts_sends_no_command(self):
+        request, sent = _ardia.Server.request, []
+
+        def cancelled_after_starting(server, method, **params):
+            result = request(server, method, **params)
+            deadline._current.get().end = 0
+            return result
+
+        def send(server, **message):
+            sent.append(message["method"])
+            real_send(server, **message)
+
+        real_send = _ardia.Server.send
+        with (
+            patch.object(_ardia.Server, "request", cancelled_after_starting),
+            patch.object(_ardia.Server, "send", send),
+            deadline.tool_budget(),
+            self.assertRaises(TimeoutError),
+        ):
+            _ardia.act("click", "@e1")
+        self.assertNotIn("tools/call", sent)
 
 
 @patch("jarvis_app.tools._cli.subprocess.run", return_value=done())
