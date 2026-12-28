@@ -25,6 +25,7 @@ from pipecat.turns.user_turn_strategies import FilterIncompleteUserTurnStrategie
 from ..agent.deadline import TIMEOUT
 from ..agent.prompt import Prompt, system_prompt
 from ..agent.registry import Tools
+from ..agent.reply import FinalReply
 from ..agent.runner import Runner
 from ..providers import telnyx
 from ..settings import FOLLOW_UP, HEARING_RATE, HESITATION, SPEAKING_RATE, WAITS
@@ -41,8 +42,8 @@ class Voice:
     def __init__(self, helper, display=None):
         self.loop = asyncio.get_running_loop()
         self.context = LLMContext()
-        self.runner = Runner(Tools([]))
-        self.status = Status(display, cancel_ack=self.runner.cancel_ack)
+        self.runner = Runner(Tools([]), self.sleep)
+        self.status = Status(display)
         self.on_wake = [self.status.gate]  # called with True as he wakes and False as he goes back to sleep
         self.gate = WakeGate(on_change=self.woke, forget=lambda: self.context.set_messages([]))
 
@@ -50,6 +51,7 @@ class Voice:
             api_key=telnyx.key() or "missing",
             base_url=telnyx.API,
             function_call_timeout_secs=TIMEOUT,
+            run_in_parallel=False,
             settings=OpenAILLMService.Settings(
                 model=telnyx.MODEL,
                 system_instruction=system_prompt(),
@@ -61,6 +63,7 @@ class Voice:
                 },
             ),
         )
+        self.llm.add_extension(FinalReply())
         tone = LocalSmartTurnAnalyzerV3(params=SmartTurnParams(stop_secs=HESITATION))
         waits = UserTurnCompletionConfig(incomplete_short_timeout=WAITS[0], incomplete_long_timeout=WAITS[1])
         user, assistant = LLMContextAggregatorPair(
@@ -74,6 +77,11 @@ class Voice:
                 empty_user_turn=None,  # a cough or a sigh gets no answer
             ),
         )
+
+        @assistant.event_handler("on_assistant_turn_stopped")
+        async def replied(_, message):
+            if message.content and not message.interrupted:
+                self.runner.replied()
 
         @user.event_handler("on_user_turn_idle")
         async def idle(_):

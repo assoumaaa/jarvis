@@ -27,7 +27,7 @@ class ACToggleTest(unittest.TestCase):
 
     def test_one_signed_post_per_click_even_without_response_body_field(self):
         for _ in range(2):
-            self.assertEqual(bot.switchbot().spoken, "Click sent.")
+            self.assertEqual(bot.switchbot().status, "sent")
         self.assertEqual(len(self.sent), 2)
         self.assertNotEqual(self.sent[0].headers["nonce"], self.sent[1].headers["nonce"])
         for request in self.sent:
@@ -55,14 +55,14 @@ class ACToggleTest(unittest.TestCase):
             with self.subTest(response=response):
                 self.sent.clear()
                 self.response = response
-                self.assertIn("unconfirmed", bot.switchbot().context)
+                self.assertIn("unconfirmed", bot.switchbot().detail)
                 self.assertEqual(len(self.sent), 1)
 
     def test_overlapping_click_is_skipped_not_queued(self):
         with bot._pressing:
-            self.assertIn("already in progress", bot.switchbot().spoken)
+            self.assertIn("already in progress", bot.switchbot().detail)
         self.assertFalse(self.sent)
-        self.assertEqual(bot.switchbot().spoken, "Click sent.")
+        self.assertEqual(bot.switchbot().status, "sent")
 
     def test_a_missing_key_leaves_the_tool_out(self):
         self.assertTrue(bot.available())

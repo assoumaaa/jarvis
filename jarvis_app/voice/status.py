@@ -12,8 +12,6 @@ from pipecat.frames.frames import (
     InterruptionFrame,
     LLMFullResponseStartFrame,
     LLMMarkerFrame,
-    TTSSpeakFrame,
-    TTSStartedFrame,
     UserStartedSpeakingFrame,
 )
 from pipecat.observers.base_observer import BaseObserver, FramePushed
@@ -26,10 +24,9 @@ DONE_THINKING = (UserStartedSpeakingFrame, InterruptionFrame, LLMMarkerFrame, Er
 
 
 class Status(BaseObserver):
-    def __init__(self, display=None, cancel_ack=None, **kwargs):
+    def __init__(self, display=None, **kwargs):
         super().__init__(**kwargs)
         self.display = display
-        self.cancel_ack = cancel_ack
         self.awake = self.thinking = self.speaking = False
         self.active_calls = set()
         self.mode = None
@@ -40,13 +37,6 @@ class Status(BaseObserver):
             return
 
         stopped = isinstance(frame, DONE_THINKING) and getattr(frame, "marker", None) != USER_TURN_COMPLETE_MARKER
-        # A first text token can be a long way from a speakable sentence.
-        if self.cancel_ack and (
-            isinstance(frame, (TTSStartedFrame, TTSSpeakFrame, BotStartedSpeakingFrame, CancelFrame, EndFrame))
-            or stopped
-        ):
-            self.cancel_ack()
-
         if isinstance(frame, FunctionCallsStartedFrame):
             self.active_calls.update(call.tool_call_id for call in frame.function_calls)
             self.thinking = False
@@ -69,8 +59,6 @@ class Status(BaseObserver):
         """The wake gate opened or closed."""
         if not awake:
             self.active_calls.clear()
-            if self.cancel_ack:
-                self.cancel_ack()
 
         self.awake = awake
         self.thinking = self.thinking and awake  # asleep, nothing is coming

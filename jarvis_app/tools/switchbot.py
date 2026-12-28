@@ -10,7 +10,7 @@ from threading import Lock
 import httpx
 
 from ..agent.deadline import remaining
-from ..agent.registry import Receipt, no_preamble
+from ..agent.registry import Result
 from ..settings import secret
 
 PRESS = {"command": "press", "parameter": "default", "commandType": "command"}
@@ -43,19 +43,18 @@ def _press():
         raise ValueError("SwitchBot did not accept the press")
 
 
-@no_preamble
-def switchbot() -> Receipt:
+def switchbot() -> Result:
     """Press the AC (air conditioner) power button once for on, off or an explicit SwitchBot click.
     Both directions toggle the same button. Never retry or infer AC power state.
     """
     # An interrupted voice turn can leave its press running in a worker thread. Never queue a second toggle.
     if not _pressing.acquire(blocking=False):
-        return Receipt("Skipped duplicate AC toggle.", "A click is already in progress.")
+        return Result("error", "Skipped duplicate AC toggle. A click is already in progress.")
 
     try:
         _press()
-        return Receipt("AC toggle sent once. Power state unknown.", "Click sent.")
+        return Result("sent", "AC toggle sent once. Power state unknown.")
     except (OSError, ValueError, KeyError, TypeError, httpx.HTTPError, httpx.InvalidURL):
-        return Receipt("Click unconfirmed. Do not retry automatically.", "I couldn’t confirm the click.")
+        return Result("unknown", "Click unconfirmed. Do not retry automatically.")
     finally:
         _pressing.release()

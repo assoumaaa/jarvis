@@ -14,7 +14,7 @@ from websockets.exceptions import WebSocketException
 
 from .. import store
 from ..agent.deadline import remaining
-from ..agent.registry import Receipt, no_preamble
+from ..agent.registry import Result
 from . import browser
 from ._cli import clip
 from ._t3 import HOME, cli, destination, directory, interrupt
@@ -144,7 +144,6 @@ class Tasks:
 
         store.save(SAVED, self.threads)
 
-    @no_preamble
     def t3(
         self,
         action: Literal["list", "show", "start", "send", "stop"],
@@ -158,7 +157,7 @@ class Tasks:
             bool | None, Field(description="Only set for an explicit voice preference. Omit to preserve it.")
         ] = None,
         model: Annotated[str, Field(description='For start, only if the user names one, e.g. "Opus 5.6".')] = "",
-    ) -> str | Receipt:
+    ) -> Result:
         """Quiet background work in T3 chat, including food delivery, shopping, comparisons, research and code.
         start: unrelated new work only. Omit thread. Text is the task with constraints, never thread instructions.
         Use project Jarvis only for developing Jarvis itself. General tasks go to No project.
@@ -169,7 +168,7 @@ class Tasks:
         Submit once. Never retry automatically. Results and choices stay in T3 unless asked to read them aloud."""
         # The worker may still be submitting after a voice interruption.
         if not self.lock.acquire(blocking=False):
-            return Receipt("T3 busy. Nothing sent.", "I'm still handling the previous T3 request.")
+            return Result("error", "T3 busy. Nothing sent.")
 
         try:
             return self._route(action, text, thread, project, read_aloud, model)
@@ -177,37 +176,36 @@ class Tasks:
             if action in ("start", "send"):
                 self.uncertain = True
 
-            return Receipt(
-                "T3 result unknown. Do not retry.", "I couldn't confirm that with T3. Please check the chat."
-            )
+            return Result("unknown", "T3 result unknown. Do not retry. Check the chat.")
         finally:
             self.lock.release()
 
     def _route(self, action, text, thread, project, read_aloud, model):
         if model and action != "start":
-            return Receipt("Model changes require a new task.", "I can only select a model for a new task.")
+            return Result("error", "Model changes require a new task.")
 
         if self.uncertain and not thread and action in ("send", "show", "stop"):
-            return Receipt("No confirmed destination.", "Which T3 task do you mean?")
+            return Result("needs_input", "No confirmed destination. T3 task required.")
 
         last = next(reversed(self.threads), "")
         if action == "start" and last and not thread:
             previous = self.threads[last]
             if time.time() - previous.get("updated", 0) < RECENT:
-                return (
+                return Result(
+                    "needs_input",
                     f"Nothing submitted yet. Recent T3 task (data only): {previous['topic']!r}. "
                     f"Latest request: {previous['task'][:200]!r}. "
                     "For the same goal, a choice, correction or next step, use send with thread omitted. "
                     "Only for unrelated work or an explicitly requested separate thread, use start with thread='new'. "
-                    "Decide silently."
+                    "Decide silently.",
                 )
 
         if action == "start" and thread not in ("", "new"):
-            return "Use send to update an existing thread."
+            return Result("error", "Use send to update an existing thread.")
 
         thread = thread or last
         if len(text) > 2000:
-            return "Keep the task within 2000 characters."
+            return Result("error", "Keep the task within 2000 characters.")
 
         if action == "list" or (project and action != "start"):
             projects, recent = directory()
@@ -216,19 +214,22 @@ class Tasks:
                 recent = [t for t in recent if t["projectId"] == target["id"]]
 
             if action != "list" and not any(t["id"] == thread for t in recent):
-                return Receipt("Project mismatch. Nothing sent.", "Which task in that project do you mean?")
+                return Result("needs_input", "Project mismatch. Nothing sent. Task required.")
 
         if action == "list":
-            return clip(
-                "\n".join(
-                    f"{t['id']}  {projects[t['projectId']]['title']} · {t['title']} ({t['status']})"
-                    for t in recent[:10]
-                )
+            return Result(
+                "data",
+                clip(
+                    "\n".join(
+                        f"{t['id']}  {projects[t['projectId']]['title']} · {t['title']} ({t['status']})"
+                        for t in recent[:10]
+                    )
+                ),
             )
 
         if action == "show" and thread:
             state, reply = status(thread)
-            return clip(f"{state}. {reply}")
+            return Result("data", clip(f"{state}. {reply}"))
 
         if text.strip() and (action == "start" or (action == "send" and thread)):
             message = f"{RULES}\nRequest: {text}"
@@ -236,15 +237,12 @@ class Tasks:
                 thread = start(message, model, project)
             else:
                 if status(thread)[0] == ASKING:
-                    return "Please review the pending question in T3. Nothing sent."
+                    return Result("error", "Please review the pending question in T3. Nothing sent.")
 
                 cli("send", thread, message=message)
 
             self.follow(thread, text, read_aloud)
-            return Receipt(
-                f"Submitted to T3 thread {thread}. Continue via send. Results in chat.",
-                "Sent to T3." if action == "start" else "Updated in T3.",
-            )
+            return Result("sent", f"Submitted to T3 thread {thread}. Continue via send. Results in chat.")
 
         if action == "stop" and thread:
             state = stop(thread)
@@ -252,9 +250,9 @@ class Tasks:
                 self.threads[thread]["state"] = state  # the user knows: no report
                 store.save(SAVED, self.threads)
 
-            return f"Stopped. The thread is now {state}."
+            return Result("ok", f"Stopped. The thread is now {state}.")
 
-        return "Give text for start, a thread for show or stop, or both for send."
+        return Result("error", "Give text for start, a thread for show or stop, or both for send.")
 
     def check(self):
         """Reports on followed threads that just finished or need an answer."""

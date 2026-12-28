@@ -1,9 +1,10 @@
 """One file per tool, holding a function with the file's name. Its type hints and docstring are all the model sees.
 
+Every tool returns a Result with facts for the model. The voice pipeline handles replies and standby.
 A file can also have:
     create(jarvis)  builds that function instead, for a tool that keeps something running or speaks up later.
                     It can call jarvis.announce("Exact words."), jarvis.announce(report, report=True), for the
-                    model to sum up, and jarvis.sleep(). A function added to jarvis.on_wake is called with True
+                    model to sum up. A function added to jarvis.on_wake is called with True
                     as he wakes and False as he goes back to sleep: it must return at once.
     available()     False leaves the tool out, when what it needs isn't on this Mac.
 Files whose names start with an underscore are shared helpers.

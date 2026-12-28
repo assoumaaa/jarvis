@@ -6,7 +6,7 @@ from unittest.mock import call, patch
 
 import httpx
 
-from jarvis_app.agent.registry import Receipt, Tools
+from jarvis_app.agent.registry import Result, Tools
 from jarvis_app.providers import samsung
 from jarvis_app.tools.tv import _lock, tv
 
@@ -27,8 +27,8 @@ class TV(unittest.TestCase):
         self.assertEqual(schema.required, ["action"])
         self.assertNotIn("say", schema.properties)
         for level in (-1, 101, True, "30"):
-            self.assertIn("Invalid", tools.run("tv", {"action": "set_volume", "level": level}))
-        self.assertIsInstance(tv("set_volume"), Receipt)
+            self.assertIn("Invalid", tools.run("tv", {"action": "set_volume", "level": level}).detail)
+        self.assertIsInstance(tv("set_volume"), Result)
         self.sound.assert_not_called()
         tools.run("tv", {"action": "set_volume", "level": 0})
         self.sound.assert_called_once_with(self.config["ip"], "Volume", 0)
@@ -52,13 +52,13 @@ class TV(unittest.TestCase):
 
     def test_volume_question_never_writes(self):
         self.sound.side_effect = [40, 1]
-        self.assertEqual(tv("volume").spoken, "TV volume is 40, muted.")
+        self.assertEqual(tv("volume").detail, "TV volume is 40, muted.")
         ip = self.config["ip"]
         self.assertEqual(self.sound.call_args_list, [call(ip, "Volume"), call(ip, "Mute")])
 
     def test_busy_tv_never_queues_another_command(self):
         with _lock:
-            self.assertIn("skipped", tv("off").context)
+            self.assertIn("skipped", tv("off").detail)
         self.locate.assert_not_called()
         self.power_off.assert_not_called()
 
@@ -81,7 +81,7 @@ class TV(unittest.TestCase):
         tv("pair")
         self.pair.assert_called_once_with(self.config)
         self.power_off.side_effect = TimeoutError
-        self.assertIn("couldn't confirm", tv("off").spoken)
+        self.assertEqual(tv("off").status, "unknown")
         self.power_off.assert_called_once_with(self.config)
 
 

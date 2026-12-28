@@ -81,9 +81,10 @@ def change(lamp, power="", brightness=0, rgb=None, kelvin=0):
     ip = addresses().get(lamp["device"])
     if ip:
         over_lan(ip, power, brightness, rgb, kelvin)
-        return f"{lamp['name']}: sent over the network (no confirmation from the lamp)."
+        return "sent", f"{lamp['name']}: sent over the network (no confirmation from the lamp)."
 
-    return f"{lamp['name']}: {through_cloud(lamp, power, brightness, rgb, kelvin)}"
+    status, detail = through_cloud(lamp, power, brightness, rgb, kelvin)
+    return status, f"{lamp['name']}: {detail}"
 
 
 def over_lan(ip, power, brightness, rgb, kelvin):
@@ -117,8 +118,8 @@ def through_cloud(lamp, power, brightness, rgb, kelvin):
         try:
             response = cloud().post(CLOUD, json={"requestId": "jarvis", "payload": payload}, timeout=remaining(10))
             if response.json().get("code") != 200:
-                return f"Govee refused the {instance} change."
+                return "error", f"Govee refused the {instance} change."
         except (httpx.HTTPError, ValueError) as error:
-            return f"Govee's cloud failed ({type(error).__name__})."
+            return "unknown", f"Govee's cloud failed ({type(error).__name__})."
 
-    return "done, through Govee's cloud."
+    return "ok", "done, through Govee's cloud."

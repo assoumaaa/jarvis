@@ -7,6 +7,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from ..agent.deadline import TIMEOUT
+from ..agent.registry import Result
 from ._cli import Args, osa, output
 
 # AppleScript that could run code, type, delete, move, send or reach secrets: a T3 job instead. Looked for in the
@@ -55,18 +56,18 @@ def open_target(target):
     if target.startswith(("/", "~", "file://")):
         path = Path(target.removeprefix("file://")).expanduser()
         if not path.is_file() or path.suffix.lower() not in DOCUMENTS:
-            return "I can only open existing documents like HTML, PDF, images or text."
+            return Result("error", "Supported files only: existing HTML, PDF, image or text documents.")
 
         return output(["open", str(path)])
 
     url = target if "://" in target else "https://" + target
     if urlparse(url).scheme not in ("http", "https"):
-        return "I can only open web links."
+        return Result("error", "Only web links are supported.")
 
     return output(["open", url])
 
 
-def mac(args: Args):
+def mac(args: Args) -> Result:
     """A Mac command as arguments: ["open","-a","Notes"], ["open","https://example.org"],
     ["osascript","-e","set volume output volume 50"], ["shortcuts","list"] or ["shortcuts","run","Name"].
     Move a window with its Window menu, e.g. ["osascript","-e",'tell application "System Events" to tell process
@@ -78,20 +79,23 @@ def mac(args: Args):
     match args:
         case ["open", "-a", name] if name.strip():
             app = find_app(name)
-            return output(["open", "-a", str(app)]) if isinstance(app, Path) else app
+            return output(["open", "-a", str(app)]) if isinstance(app, Path) else Result("needs_input", app)
         case ["open", target] if target.strip() and not target.startswith("-"):
             return open_target(target.strip())
         case ["osascript", "-e", script] if script.strip():
             if BLOCKED.search(script) or FILES.search(QUOTED.sub(" ", script)):
-                return "Refused: that could run commands, change files or send something. Offer a T3 task instead."
+                return Result(
+                    "error",
+                    "Refused: that could run commands, change files or send something. Offer a T3 task instead.",
+                )
 
-            return osa(script)[:300] or "Done."
+            return Result("ok", osa(script)[:300] or "Script completed.")
         case ["shortcuts", "list" | "run" | "view" | "--help", *rest] if all(
             a == "--help" or a[:1] != "-" for a in rest
         ):
             return output(args, timeout=TIMEOUT)
 
-    return "Refused. Use open, osascript -e or shortcuts list, run or view."
+    return Result("error", "Refused. Use open, osascript -e or shortcuts list, run or view.")
 
 
 def create(jarvis):

@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 
 from pydantic import Field
 
-from ..agent.registry import no_preamble
+from ..agent.registry import Result
 from ._ardia import act
 from ._cli import Args, clip, output, run
 
@@ -70,7 +70,7 @@ def take(step):
             return tabs()
         case ["tabs", *_]:
             result = output([CLI, *step])
-            return not result.startswith("Command failed"), result
+            return result.status == "ok", result.detail
 
     done, result = act(*step)
     if step[0] == "tab":
@@ -87,8 +87,7 @@ def take(step):
     return done, result
 
 
-@no_preamble
-def browser(steps: Annotated[list[Args], Field(min_length=1, max_length=8)]):
+def browser(steps: Annotated[list[Args], Field(min_length=1, max_length=8)]) -> Result:
     """Quick page lookups and explicit tab controls. Use T3 for food delivery, shopping and research.
     Steps are Ardia CLI commands without 'ardia', run in order until one fails. You get the last one's result, so
     send every step you already know in one call: [["fill","@e3",text],["click","@e4"],["read"]].
@@ -106,7 +105,7 @@ def browser(steps: Annotated[list[Args], Field(min_length=1, max_length=8)]):
     """
     steps = [allowed(step) for step in steps]
     if None in steps:  # before any of them runs
-        return 'Refused. Use ["tabs"], ["tab", ID], or a page command like ["snapshot", "-i"].'
+        return Result("error", 'Refused. Use ["tabs"], ["tab", ID], or a page command like ["snapshot", "-i"].')
 
     for number, step in enumerate(steps, 1):
         try:
@@ -116,6 +115,10 @@ def browser(steps: Annotated[list[Args], Field(min_length=1, max_length=8)]):
 
         if not done:
             earlier = "The steps before this one are done: don't repeat them. " if number > 1 else ""
-            return clip(f"Step {number} failed. {earlier}{result}")
+            return Result("partial" if number > 1 else "error", clip(f"Step {number} failed. {earlier}{result}"))
 
-    return clip(result or "Done.")
+    query = all(
+        step[0] in {"read", "snapshot", "links", "form", "query", "get", "is", "text", "wait"} or step == ["tabs"]
+        for step in steps
+    )
+    return Result("data" if query else "ok", clip(result or "Steps completed."))

@@ -13,6 +13,7 @@ from typing import Annotated, Literal
 from pydantic import Field
 
 from .. import store
+from ..agent.registry import Result
 from ._cli import clip, osa, run
 
 SAVED = "timers.json"
@@ -41,39 +42,39 @@ def remind(label, at):
     try:
         when = datetime.fromisoformat(at).astimezone()  # local, unless it says otherwise
     except ValueError:
-        return "Give the time like 2026-01-31T09:00."
+        return Result("error", "Give the time like 2026-01-31T09:00.")
 
     if when <= datetime.now().astimezone():
-        return "That time has passed. Ask which time they mean."
+        return Result("needs_input", "That time has passed. Ask which time they mean.")
 
     # A file, because macOS asks for permission about piped input.
     wanted = {"title": label or f"{when:%H:%M} alarm", "at": f"{when:%Y-%m-%d %H:%M}"}
     if not store.save("reminder.json", wanted):
-        return "Not set: it couldn't be saved."
+        return Result("error", "Not set: it couldn't be saved.")
 
     done = run(["shortcuts", "run", "Jarvis Alarm", "--input-path", str(store.STATE / "reminder.json")], timeout=10)
     if done.returncode:
-        return f"Not set. {done.stderr.strip()[-300:]}"
+        return Result("error", f"Not set. {done.stderr.strip()[-300:]}")
 
-    return f"Set for {when:%A %d %B, %H:%M}, once. The phone will ring."
+    return Result("ok", f"Set for {when:%A %d %B, %H:%M}, once. The phone will ring.")
 
 
 def forget(label):
     """Only one that listing shows, and never several at once."""
     if not label:
-        return "Ask which one."
+        return Result("needs_input", "Ask which one.")
 
     named = f"{COMING} and name is {json.dumps(label, ensure_ascii=False)}"
     script = f"set found to ({named})\nif (count of found) is 1 then delete (item 1 of found)\nreturn count of found"
     found = osa(f'tell application "Reminders"\n{script}\nend tell')
 
     if found == "1":
-        return f"Cancelled the {label} reminder."
+        return Result("ok", f"Cancelled the {label} reminder.")
 
     if found == "0":
-        return "None by that name. List them to check."
+        return Result("error", "None by that name. List them to check.")
 
-    return f"Nothing cancelled: {found} reminders have that name. They can pick one on the phone."
+    return Result("error", f"Nothing cancelled: {found} reminders have that name. They can pick one on the phone.")
 
 
 def reminders():
@@ -96,7 +97,7 @@ class Timers:
         seconds: Annotated[int, Field(ge=0, le=86400)] = 0,
         label: str = "",
         at: Annotated[str, Field(description="Only a time of day they said. Without one, ask for it first")] = "",
-    ):
+    ) -> Result:
         """Timers, alarms and reminders. set: a countdown of seconds, with a label like "pasta" if the user gave one.
         Or an alarm or reminder that rings their phone: at is the local time, like 2026-01-31T09:00, and label what
         it's for, like "Call the bank". It can't repeat: they can turn that on in the phone's Reminders.
@@ -112,23 +113,27 @@ class Timers:
         with self.lock:
             if action == "set":
                 if not seconds:
-                    return "Not set. Ask when, or for how long."
+                    return Result("needs_input", "Not set. Ask when, or for how long.")
 
                 name = name or span(seconds)
                 self.ends[name] = time.time() + seconds
                 store.save(SAVED, self.ends)
-                return f"{name} timer set."
+                return Result("ok", f"{name} timer set.")
 
             if action == "cancel":
                 stopped = [n for n in ([name] if name else list(self.ends)) if self.ends.pop(n, None)]
                 store.save(SAVED, self.ends)
-                return f"Cancelled timers: {', '.join(stopped)}." if stopped else "No such timer is running."
+                return (
+                    Result("ok", f"Cancelled timers: {', '.join(stopped)}.")
+                    if stopped
+                    else Result("error", "No such timer is running.")
+                )
 
             now = time.time()
             left = " ".join(f"{n}: {length(max(0, end - now))} left." for n, end in self.ends.items())
 
         # Reminders can take seconds to answer, and a timer can't ring while the lock is held.
-        return f"Timers: {left or 'none.'} Reminders: {reminders()}"
+        return Result("data", f"Timers: {left or 'none.'} Reminders: {reminders()}")
 
     def check(self):
         """Ring the ones that are done."""

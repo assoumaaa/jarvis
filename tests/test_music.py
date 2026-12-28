@@ -32,23 +32,23 @@ class Music(unittest.TestCase):
         return {"player state": self.player, "sound volume": str(self.volume)}.get(command, self.running)
 
     def test_only_a_saved_playlist_plays(self):
-        self.assertIn("Saved: relax", self.spotify("play", "Workout"))
+        self.assertIn("Saved: relax", self.spotify("play", "Workout").detail)
         self.assertEqual(self.told, [])
         reply = self.spotify("play", "relax")
-        self.assertIn("relax", reply.spoken)
+        self.assertIn("relax", reply.detail)
         self.assertEqual(self.told, ['play track "spotify:playlist:abc"'])
-        self.assertIs(reply.then, self.jarvis.sleep)
+        self.assertEqual(reply.standby, "after_reply")
 
     def test_a_typo_in_the_file_isnt_no_playlists(self):
         (store.STATE / "spotify.json").write_text('{"Relax": "link",}')
-        self.assertIn("Can't read", self.spotify("play", "Relax"))
+        self.assertIn("Can't read", self.spotify("play", "Relax").detail)
         (store.STATE / "spotify.json").unlink()
-        self.assertIn("Saved: none", self.spotify("play", "Relax"))
+        self.assertIn("Saved: none", self.spotify("play", "Relax").detail)
 
     def test_only_play_opens_a_closed_spotify(self):
         self.running = "false"
         for action in ("pause", "next", "louder"):
-            self.assertEqual(self.spotify(action), "Spotify isn't open.")
+            self.assertEqual(self.spotify(action).detail, "Spotify isn't open.")
         self.assertEqual((self.told, self.volume), ([], 80))
         self.spotify("play")
         self.assertEqual(self.told, ["play"])

@@ -14,26 +14,29 @@ from pipecat.audio.vad.vad_analyzer import VADState
 from pipecat.frames.frames import (
     BotStartedSpeakingFrame,
     BotStoppedSpeakingFrame,
+    ErrorFrame,
     FunctionCallCancelFrame,
     FunctionCallResultFrame,
     FunctionCallsStartedFrame,
     InputAudioRawFrame,
     InterruptionFrame,
     LLMContextFrame,
+    LLMFullResponseEndFrame,
     LLMFullResponseStartFrame,
     LLMMessagesAppendFrame,
     LLMTextFrame,
     OutputAudioRawFrame,
     TTSAudioRawFrame,
     TTSSpeakFrame,
-    TTSStartedFrame,
 )
-from pipecat.tests.utils import SleepFrame, run_test
+from pipecat.tests.utils import SleepFrame, WaitUntilFrame, run_test
+from pipecat.turns.user_stop.llm_turn_completion.llm_extension import LLMTurnCompletionLLMExtension
 
 from jarvis_app.agent import deadline, prompt, runner
-from jarvis_app.agent.registry import Tools
+from jarvis_app.agent.registry import Result, Tools
+from jarvis_app.agent.reply import FinalReply
 from jarvis_app.settings import FRAME, HEARING_RATE, SPEAKING_RATE
-from jarvis_app.tools import switchbot, tv
+from jarvis_app.tools import ignore, standby, switchbot, tv
 from jarvis_app.voice import audio, pipeline, services, wake
 from jarvis_app.voice.status import Status
 
@@ -131,7 +134,7 @@ class Statuses(unittest.IsolatedAsyncioTestCase):
         )
         display.update.assert_called_with("listening", 40)
 
-    async def test_acknowledgment_does_not_end_the_tool(self):
+    async def test_speech_does_not_end_the_tool(self):
         status = Status()
 
         async def emit(frame):
@@ -159,107 +162,77 @@ class Statuses(unittest.IsolatedAsyncioTestCase):
 
 
 class Running(unittest.IsolatedAsyncioTestCase):
-    async def call(self, run, **arguments):
-        llm, callback = Mock(push_frame=AsyncMock()), AsyncMock()
-        self.runner.tools = Mock(run=run)
-        await self.runner.call(
-            SimpleNamespace(arguments=arguments, function_name="lamp", llm=llm, result_callback=callback)
-        )
-        return [c.args[0].text for c in llm.push_frame.await_args_list], callback.await_args
-
     def setUp(self):
-        self.runner = runner.Runner(None)
+        self.sleep = Mock()
+        self.runner = runner.Runner(None, self.sleep)
+        self.context = pipeline.LLMContext()
+
+    async def call(self, run=None, name="lamp", **arguments):
+        llm, callback = Mock(push_frame=AsyncMock()), AsyncMock()
+        if run is not None:
+            self.runner.tools = Mock(run=run)
+        await self.runner.call(
+            SimpleNamespace(
+                arguments=arguments, function_name=name, llm=llm, result_callback=callback, context=self.context
+            )
+        )
+        llm.push_frame.assert_not_awaited()
+        callback.assert_awaited_once()
+        return callback.await_args
 
     async def test_tool_logs_exclude_arguments_and_results(self):
         with patch.object(runner.logger, "info") as log:
-            await self.call(Mock(return_value="private result"), args=["private argument"])
+            await self.call(Mock(return_value=Result("ok", "private result")), args=["private argument"])
         message = log.call_args.args[0]
         self.assertIn("lamp", message)
         self.assertNotIn("private", message)
 
-    async def test_one_ack_across_calls_while_waiting_for_the_model(self):
-        llm = Mock(push_frame=AsyncMock())
-        self.runner.tools = Mock(run=Mock(return_value="Result"))
-        params = SimpleNamespace(arguments={}, function_name="browser", llm=llm, result_callback=AsyncMock())
-        with patch.object(runner, "ACK_DELAY", 0.02):
-            await self.runner.call(params)
-            await self.runner.call(params)
-            await asyncio.sleep(0.05)
-        llm.push_frame.assert_awaited_once()
-        self.assertEqual(llm.push_frame.await_args.args[0].text, "One moment.")
-
-    async def test_cancel_ack_on_answer_or_interruption(self):
-        status = Status(cancel_ack=self.runner.cancel_ack)
-        for frame in (TTSStartedFrame(), InterruptionFrame()):
-            self.runner.reset()
-            await self.call(Mock(return_value="Result"))
-            task = self.runner.pending
-            with contextlib.redirect_stdout(io.StringIO()):
-                await status.on_push_frame(SimpleNamespace(first_push=True, frame=frame))
-            await asyncio.sleep(0)
-            self.assertTrue(task.cancelled())
-
-    async def test_slow_tool_gets_one_ack_and_one_direct_reply(self):
-        async def slow_tool(*args):
-            await asyncio.sleep(0.02)
-            return runner.Receipt("accepted", "Click sent.")
-
-        with patch.object(runner, "ACK_DELAY", 0), patch.object(asyncio, "to_thread", slow_tool):
-            spoken, result = await self.call(Mock())
-        self.assertEqual(spoken, ["One moment.", "Click sent."])
-        self.assertFalse(result.kwargs["properties"].run_llm)
-
-    async def test_ac_and_tv_use_one_call_each_and_one_confirmation(self):
+    async def test_ac_and_tv_run_once_each_and_only_return_facts(self):
         self.runner.tools = Tools([switchbot.switchbot, tv.tv])
-        llm = Mock(push_frame=AsyncMock())
-
-        async def run(name, **args):
-            callback = AsyncMock()
-            await self.runner.call(
-                SimpleNamespace(function_name=name, arguments=args, llm=llm, result_callback=callback)
-            )
-            return callback.await_args
-
         with (
             patch.object(switchbot, "_press") as click,
             patch.object(tv.store, "load", return_value={"token": "fake"}),
             patch.object(tv.samsung, "locate", return_value="on"),
             patch.object(tv.samsung, "power_off") as off,
         ):
-            first = await run("switchbot", more_actions=True)
-            self.assertEqual(first.kwargs, {})
-            llm.push_frame.assert_not_awaited()
-            await run("switchbot", more_actions=True)  # an accidental repeat
-            last = await run("tv", action="off")
+            first = await self.call(name="switchbot")
+            duplicate = await self.call(name="switchbot")
+            last = await self.call(name="tv", action="off")
             click.assert_called_once()
             off.assert_called_once()
-            self.assertFalse(last.kwargs["properties"].run_llm)
-            llm.push_frame.assert_awaited_once()
-            self.assertEqual(llm.push_frame.await_args.args[0].text, "Click sent. TV power-off command sent.")
+            self.assertEqual(first.kwargs, {})
+            self.assertIn("unknown", first.args[0]["detail"])
+            self.assertIn("Duplicate", duplicate.args[0]["detail"])
+            self.assertEqual(last.kwargs, {})
+            self.assertEqual(last.args[0], {"status": "sent", "detail": "TV power-off command sent."})
             self.runner.reset()
-            await run("switchbot")
+            await self.call(name="switchbot")
             self.assertEqual(click.call_count, 2)
 
-    async def test_a_followup_action_runs_only_after_the_last_step(self):  # playing music sends him to sleep
-        sleep = Mock()
-        play = Mock(return_value=runner.Receipt("play sent.", "Coming up.", then=sleep))
-        await self.call(play, more_actions=True)
-        sleep.assert_not_called()  # the next step may have a question
+    async def test_only_ignore_suppresses_the_model(self):
+        self.runner.tools = Tools([ignore.ignore, standby.standby])
+        result = await self.call(name="standby")
+        self.assertEqual(result.kwargs, {})
+        self.sleep.assert_not_called()
+        self.runner.replied()
+        self.runner.replied()
+        self.sleep.assert_called_once()
         self.runner.reset()
-        await self.call(play)
-        sleep.assert_called_once()
+        result = await self.call(name="ignore")
+        self.assertFalse(result.kwargs["properties"].run_llm)
+        self.assertEqual(self.sleep.call_count, 2)
 
-    async def test_model_time_counts_toward_ack_but_a_token_is_not_speech(self):
-        self.runner.requested -= runner.ACK_DELAY
-        llm = Mock(push_frame=AsyncMock())
-        self.runner.tools = Mock(run=Mock(return_value="A result"))
-        status = Status(cancel_ack=self.runner.cancel_ack)
-        await self.runner.call(
-            SimpleNamespace(arguments={}, function_name="test", llm=llm, result_callback=AsyncMock())
-        )
-        await status.on_push_frame(SimpleNamespace(first_push=True, frame=LLMTextFrame("The")))
-        await asyncio.sleep(0.01)
-        llm.push_frame.assert_awaited_once()
+    async def test_playback_only_sleeps_if_it_was_the_last_action(self):
+        play = Mock(return_value=Result("sent", "Play", standby="after_reply"))
+        await self.call(play, name="spotify")
+        await self.call(Mock(return_value=Result("needs_input", "Missing lamp")))
+        self.runner.replied()
+        self.sleep.assert_not_called()
+        self.runner.reset()
+        await self.call(play, name="spotify")
+        self.sleep.assert_not_called()
+        self.runner.replied()
+        self.sleep.assert_called_once()
 
     async def test_expired_worker_cannot_start_another_operation(self):
         entered, release, finished = threading.Event(), threading.Event(), threading.Event()
@@ -296,35 +269,103 @@ class Running(unittest.IsolatedAsyncioTestCase):
                     deadline.remaining(15)
             self.assertEqual(deadline.remaining(15), 15)
 
-    async def test_a_model_that_keeps_calling_tools_is_stopped(self):
-        run, spoken = Mock(return_value="Done."), []
-        for _ in range(runner.CALLS + 1):
-            words, result = await self.call(run, lamp="all", say="On it, sir.")
-            spoken += words
+    async def test_limit_allows_a_summary_but_stops_additional_calls(self):
+        run = Mock(return_value=Result("data", "Query result"))
+        choice = self.context.tool_choice
+        for _ in range(runner.CALLS):
+            result = await self.call(run)
+            self.assertEqual(result.kwargs, {})
+        self.assertEqual(self.context.tool_choice, "none")
+        result = await self.call(run)
         self.assertEqual(run.call_count, runner.CALLS)
-        self.assertFalse(result.kwargs["properties"].run_llm)  # the model doesn't run again
-        self.assertEqual(spoken, ["On it, sir.", runner.TOO_MANY])  # the same words only once
-        self.runner.reset()  # a new request
-        self.assertEqual((await self.call(run, say="On it, sir."))[0], ["On it, sir."])
-
-    async def test_submission_acknowledged_once_without_another_model_turn(self):
-        self.runner.tools = Mock(run=Mock(return_value=runner.Receipt("Thread abc", "Sent to T3.")))
-        self.runner.tools.allows_say.return_value = False
-        llm, callback = Mock(push_frame=AsyncMock()), AsyncMock()
-        await self.runner.call(
-            SimpleNamespace(
-                arguments={"say": "Checking your tabs."}, function_name="t3", llm=llm, result_callback=callback
-            )
-        )
-        self.assertEqual([c.args[0].text for c in llm.push_frame.await_args_list], ["Sent to T3."])
-        callback.assert_awaited_once_with("Thread abc", properties=runner.NO_REPLY)
-
-    async def test_a_failing_tool_is_reported_and_a_silent_one_ends_it(self):
-        _, result = await self.call(Mock(side_effect=AttributeError("no such lamp")))
-        self.assertIn("no such lamp", result.args[0])
-        self.assertEqual(result.kwargs, {})
-        _, result = await self.call(Mock(return_value=None))
         self.assertFalse(result.kwargs["properties"].run_llm)
+        self.runner.reset()
+        self.assertEqual(self.context.tool_choice, choice)
+
+    async def test_errors_go_to_the_model_and_uncertain_actions_are_not_retried(self):
+        for error in (TimeoutError(), AttributeError("no such lamp")):
+            self.runner.reset()
+            run = Mock(side_effect=error)
+            result = await self.call(run)
+            self.assertEqual(result.args[0]["status"], "unknown")
+            self.assertEqual(result.kwargs, {})
+            await self.call(run)
+            run.assert_called_once()
+
+
+class Replies(unittest.IsolatedAsyncioTestCase):
+    async def test_interrupted_and_failed_text_is_discarded(self):
+        reply = FinalReply()
+        for event in (InterruptionFrame(), ErrorFrame("network")):
+            await reply.filter_push_frame(LLMFullResponseStartFrame(), None)
+            self.assertEqual(await reply.filter_push_frame(LLMTextFrame("Premature."), None), [])
+            if isinstance(event, InterruptionFrame):
+                await reply.process_frame(event, None)
+            else:
+                await reply.filter_push_frame(event, None)
+            end = LLMFullResponseEndFrame()
+            self.assertEqual(await reply.filter_push_frame(end, None), [end])
+
+    async def test_goodnight_only_the_final_model_reply_reaches_tts(self):
+        # Real streamed completion handling, tool dispatch, context aggregation and TTS sentence splitting.
+        context = pipeline.LLMContext([{"role": "user", "content": "Good night."}])
+        _, assistant = pipeline.LLMContextAggregatorPair(context)
+        llm = pipeline.OpenAILLMService(api_key="test", run_in_parallel=False)
+        llm.add_extension(LLMTurnCompletionLLMExtension())
+        llm.add_extension(FinalReply())
+        change = Mock()
+
+        def lamp(lamp: str, power: str) -> Result:
+            change(lamp, power)
+            return Result("sent", "All lights sent.")
+
+        tools = Tools([lamp, standby.standby])
+        sleep = Mock()
+        actions = runner.Runner(tools, sleep)
+        for name in tools.functions:
+            llm.register_function(name, actions.call)
+
+        @assistant.event_handler("on_assistant_turn_stopped")
+        async def replied(_, message):
+            if message.content and not message.interrupted:
+                actions.replied()
+
+        context.set_tools(pipeline.ToolsSchema(standard_tools=list(tools.schemas())))
+        call = SimpleNamespace(
+            index=0, id="one", function=SimpleNamespace(name="lamp", arguments='{"lamp":"all","power":"off"}')
+        )
+
+        async def stream(*parts):
+            for part in parts:
+                delta = (
+                    SimpleNamespace(content=part, tool_calls=None)
+                    if isinstance(part, str)
+                    else SimpleNamespace(tool_calls=[part])
+                )
+                yield SimpleNamespace(usage=None, model=None, choices=[SimpleNamespace(delta=delta)])
+
+        llm.get_chat_completions = AsyncMock(
+            side_effect=[
+                stream("● Lights are off.", " Good night.", call),
+                stream(
+                    "● Goodbye.",
+                    SimpleNamespace(index=0, id="two", function=SimpleNamespace(name="standby", arguments="{}")),
+                ),
+                stream("● Good ", "night."),
+            ]
+        )
+        with patch.object(services, "speak", return_value=bytes(4800)) as speak:
+            await run_test(
+                pipeline.Pipeline([llm, services.NeuTTS(), assistant]),
+                frames_to_send=[LLMContextFrame(context), WaitUntilFrame(lambda: sleep.called)],
+            )
+        change.assert_called_once_with("all", "off")
+        speak.assert_called_once_with("Good night.")
+        sleep.assert_called_once()
+        self.assertEqual(llm.get_chat_completions.await_count, 3)
+        self.assertNotIn("Lights are off.", str(context.get_messages()))
+        self.assertIn("All lights sent.", str(context.get_messages()))
+        self.assertNotIn("Goodbye.", str(context.get_messages()))
 
 
 class Prompt(unittest.IsolatedAsyncioTestCase):

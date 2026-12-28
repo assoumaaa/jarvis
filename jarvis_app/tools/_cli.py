@@ -7,6 +7,7 @@ from typing import Annotated
 from pydantic import Field
 
 from ..agent.deadline import remaining
+from ..agent.registry import Result
 
 Args = Annotated[list[str], Field(min_length=1, max_length=32)]
 LIMIT = 3000
@@ -37,9 +38,9 @@ def clip(text):
 def output(cmd, **kwargs):
     result = run(cmd, **kwargs)
     if result.returncode:
-        return clip("Command failed. " + (result.stderr or result.stdout).strip())
+        return Result("error", clip("Command failed. " + (result.stderr or result.stdout).strip()))
 
-    return clip(result.stdout.strip() or "Done.")
+    return Result("ok", clip(result.stdout.strip() or "Command completed."))
 
 
 def osa(script):

@@ -70,7 +70,9 @@ flowchart LR
     stt --> turn{Finished<br/>talking?}
     turn -- not yet --> stt
     turn -- yes --> llm[LLM<br/>answers or uses a tool]
-    llm --> tts[Text to speech]
+    llm -- action --> tool[Tool]
+    tool -- result --> llm
+    llm -- final reply --> tts[Text to speech]
     tts --> speaker([🔊 Speaker])
 ```
 
@@ -80,7 +82,7 @@ flowchart LR
 | Speech to text | [Cohere Transcribe 2](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) turns what you said into text, also from across the room | Your Mac |
 | Turn-taking | Pipecat decides when you've finished (voice activity, [Smart Turn](https://github.com/pipecat-ai/smart-turn), then the model itself) and stops him when you talk over him | Your Mac |
 | LLM | DeepSeek V4.1 Flash answers, or calls one of the tools below | [Telnyx](https://telnyx.com) |
-| Text to speech | [NeuTTS Mini 1](https://github.com/neuphonic/neutts) says each sentence as it's written, about a tenth of a second after | Your Mac |
+| Text to speech | [NeuTTS Mini 1](https://github.com/neuphonic/neutts) speaks the final reply one sentence at a time | Your Mac |
 
 Microphone audio stays on your Mac. Telnyx receives the transcript, conversation, profile, saved preferences,
 and tool results including web text, and writes the replies. The default endpoint uses
@@ -164,15 +166,19 @@ from typing import Annotated
 
 from pydantic import Field
 
+from ..agent.registry import Result
 
-def dice(sides: Annotated[int, Field(ge=2, le=100)] = 6):
+
+def dice(sides: Annotated[int, Field(ge=2, le=100)] = 6) -> Result:
     """Roll a die with this many sides."""
-    return f"Rolled a {random.randint(1, sides)}."
+    return Result("data", f"Rolled a {random.randint(1, sides)}.")
 ```
 
-That's all: Jarvis has it the next time he starts. The model's arguments are checked against the type hints. By default a
-tool gets a `say` field for a few words spoken while it runs (“Rolling, sir.”). A tool can also say when it's available,
-keep something running or speak up later: see [`tools/__init__.py`](jarvis_app/tools/__init__.py).
+Jarvis loads the tool at startup and checks arguments against its type hints. Every tool returns a `Result`
+with a status and a factual detail. Use `data` for repeatable queries, `ok` for completed actions, and `sent`
+when only dispatch is known. Other outcomes are `partial`, `needs_input`, `error` and `unknown`.
+The runner skips duplicate actions within a request. Only the model's final answer goes to speech.
+See [tool setup](jarvis_app/tools/__init__.py) for availability checks and background notifications.
 
 ## Get started
 
@@ -279,7 +285,7 @@ tests/
 ```
 
 The log is in `~/Library/Application Support/JarvisMini/voice.log`. Normal logs record timings and events,
-omitting spoken text, tool arguments and results. Older logs and framework traces with `JARVIS_DEBUG=1`
+including tool status codes but omitting spoken text, arguments and result details. Older logs and framework traces with `JARVIS_DEBUG=1`
 can contain private data. Run the tests with `.venv/bin/python -m unittest`.
 
 ## License

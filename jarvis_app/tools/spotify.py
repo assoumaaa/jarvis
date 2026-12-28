@@ -9,7 +9,7 @@ from loguru import logger
 from pydantic import Field
 
 from .. import store
-from ..agent.registry import Receipt, no_preamble
+from ..agent.registry import Result
 from ..settings import MUSIC_DIP
 from ._cli import osa
 
@@ -46,26 +46,25 @@ def create(jarvis):
                 tell(f"set sound volume to {min(100, normal + 1)}")  # it rounds down, a point quieter each time
                 normal = None
 
-    @no_preamble
     def spotify(
         action: Literal["play", "pause", "next", "previous", "louder", "quieter"],
         name: str = "",
         steps: Annotated[int, Field(ge=1, le=5)] = 1,
-    ) -> str | Receipt:
+    ) -> Result:
         """All music, never the TV's volume. play: a saved playlist by name, or resume without one.
         steps: how many songs to skip ("skip two" is one call with 2), or how much louder or quieter."""
         nonlocal normal
         if action != "play" and not running():
-            return "Spotify isn't open."
+            return Result("error", "Spotify isn't open.")
 
         if action == "play" and name:
             links = store.load("spotify.json", None if (store.STATE / "spotify.json").exists() else {})
             if links is None:
-                return "Can't read spotify.json. It may have a typo."
+                return Result("error", "Can't read spotify.json. It may have a typo.")
 
             links = {key.lower(): link for key, link in links.items()}
             if name.lower() not in links:
-                return f"Not saved. Saved: {', '.join(links) or 'none'}. Links go in spotify.json."
+                return Result("error", f"Not saved. Saved: {', '.join(links) or 'none'}. Links go in spotify.json.")
 
             kind, key = links[name.lower()].split("?")[0].split("/")[-2:]
             tell(f'play track "spotify:{kind}:{key}"')
@@ -82,9 +81,7 @@ def create(jarvis):
         else:
             tell(action)
 
-        spoken = f"{name}, coming up." if name else "Done."
-        # Asleep, the volume comes back up now, not after he's done listening.
-        return Receipt(f"{action} {name} sent.", spoken, then=jarvis.sleep if action == "play" else None)
+        return Result("sent", f"{action} {name}".strip(), standby="after_reply" if action == "play" else None)
 
     pool = ThreadPoolExecutor(1)  # in order, without holding up the microphone
     jarvis.on_wake.append(lambda awake: pool.submit(dip, awake))
