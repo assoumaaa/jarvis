@@ -11,6 +11,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
+import httpx
+
 from jarvis_app import profile, store, tools
 from jarvis_app.agent import prompt
 from jarvis_app.agent.registry import Result, Tools
@@ -406,6 +408,13 @@ class Lamps(Case):
         self.assertIn("Desk Lamp: done", result.detail)
         self.assertEqual(self.post.call_count, 4)  # both changes on both others, before the tool returned
 
+    async def test_a_change_nobody_answers_counts_as_done(self):
+        self.post.side_effect = httpx.ReadTimeout("no answer")
+        self.assertEqual((await self.lamp("desk", power="on", brightness=50)).status, "ok")
+        self.assertEqual(self.post.call_count, 2)
+        self.post.side_effect = httpx.ConnectError("no network")
+        self.assertEqual((await self.lamp("desk", power="on")).status, "unknown")
+
     async def test_lamps_change_together(self):
         both = asyncio.Barrier(2)  # passes only once two requests are under way
         answer = self.post.return_value
@@ -415,10 +424,10 @@ class Lamps(Case):
             return answer
 
         self.post.side_effect = together
-        self.assertEqual((await self.lamp("all", power="off")).status, "sent")
+        self.assertEqual((await self.lamp("all", power="off")).status, "ok")
 
     async def test_a_lan_lamp_gets_udp_packets(self):
-        self.assertIn("no confirmation", (await self.lamp("floor", rgb=[7, 149, 233], brightness=30)).detail)
+        self.assertEqual((await self.lamp("floor", rgb=[7, 149, 233], brightness=30)).detail, "Floor Lamp: done.")
         colour, brightness = (json.loads(c.args[0])["msg"] for c in self.send.call_args_list)
         self.assertEqual(colour["data"]["color"], {"r": 7, "g": 149, "b": 233})
         self.assertEqual(brightness, {"cmd": "brightness", "data": {"value": 30}})
@@ -431,17 +440,16 @@ class Lamps(Case):
         self.post.return_value.json.return_value = {"code": 400}
         self.assertIn("Desk Lamp: Govee refused", (await self.lamp("desk", power="off")).detail)
 
-    async def test_goodnight_says_which_lamp_refused(self):
+    async def test_goodnight_is_done_once_sent_unless_a_lamp_refuses(self):
         result = await self.lamp("all", power="off")
-        self.assertEqual(result.status, "sent")
-        self.assertIn("no confirmation", result.detail)
+        self.assertEqual(result, Result("ok", "Desk Lamp: done. Shelf lamp: done. Floor Lamp: done."))
         self.assertEqual(self.post.call_count, 2)
         self.send.assert_called_once()
         self.post.return_value.json.return_value = {"code": 400}
         result = await self.lamp("all", power="off")
         self.assertEqual(result.status, "partial")
         self.assertIn("refused", result.detail)
-        self.assertIn("Floor Lamp: sent", result.detail)
+        self.assertIn("Floor Lamp: done", result.detail)
 
     async def test_all_reaches_every_lamp_and_clamps_each(self):
         await self.lamp("all", kelvin=8000)
@@ -491,10 +499,7 @@ class Reaching(unittest.IsolatedAsyncioTestCase):
             patch.object(govee.socket, "socket"),
             patch.object(govee, "secret", side_effect=subprocess.TimeoutExpired("security", 5)),
         ):
-            self.assertEqual(
-                await lamps.change(LAMPS[2], power="on"),
-                ("sent", "Floor Lamp: sent over the network (no confirmation from the lamp)."),
-            )
+            self.assertEqual(await lamps.change(LAMPS[2], power="on"), ("ok", "Floor Lamp: done."))
             self.assertEqual((await lamps.change(LAMPS[0], power="on"))[0], "unknown")
 
     async def test_lamps_asked_together_share_one_connection(self):

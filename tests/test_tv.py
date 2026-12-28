@@ -92,7 +92,7 @@ class TV(unittest.IsolatedAsyncioTestCase):
         await tv("pair")
         self.pair.assert_called_once_with(self.config)
         self.power_off.side_effect = TimeoutError
-        self.assertEqual((await tv("off")).status, "unknown")
+        self.assertEqual((await tv("off")).status, "error")
         self.power_off.assert_called_once_with(self.config)
 
 
@@ -131,6 +131,13 @@ class Provider(unittest.IsolatedAsyncioTestCase):
         self.assertIn("<DesiredVolume>0</DesiredVolume>", fetch.call_args.kwargs["content"])
         with self.assertRaises(ValueError):
             await samsung.sound("tv", "Volume", 20)
+
+    @patch.object(samsung, "fetch", side_effect=httpx.ReadTimeout("no answer"))
+    async def test_a_sound_change_nobody_answers_counts_as_done(self, fetch):
+        await samsung.sound("tv", "Mute", True)
+        fetch.assert_called_once()
+        with self.assertRaises(httpx.ReadTimeout):
+            await samsung.sound("tv", "Volume")
 
     @patch.object(samsung, "_save")
     @patch.object(samsung.ssl, "get_server_certificate", return_value="new-cert")

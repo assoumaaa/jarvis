@@ -92,7 +92,10 @@ async def locate(config: dict[str, Any]) -> str:
 
 
 async def sound(ip: str, field: str, value: int | None = None) -> int | None:
-    """Read the TV's Volume or Mute, or set it when there's a value."""
+    """Read the TV's Volume or Mute, or set it when there's a value.
+
+    Once a new value is sent we assume the TV takes it, so a missing answer only matters when reading.
+    """
     action = ("Get" if value is None else "Set") + field
     desired = "" if value is None else f"<Desired{field}>{int(value)}</Desired{field}>"
     body = (
@@ -101,13 +104,20 @@ async def sound(ip: str, field: str, value: int | None = None) -> int | None:
         f'<s:Body><u:{action} xmlns:u="{RENDER}"><InstanceID>0</InstanceID><Channel>Master</Channel>'
         f'{desired}</u:{action}></s:Body></s:Envelope>'
     )
-    response = await fetch(
-        "POST",
-        f"http://{ip}:9197/upnp/control/RenderingControl1",
-        headers={"Content-Type": 'text/xml; charset="utf-8"', "SOAPACTION": f'"{RENDER}#{action}"'},
-        content=body,
-        timeout=2,
-    )
+    try:
+        response = await fetch(
+            "POST",
+            f"http://{ip}:9197/upnp/control/RenderingControl1",
+            headers={"Content-Type": 'text/xml; charset="utf-8"', "SOAPACTION": f'"{RENDER}#{action}"'},
+            content=body,
+            timeout=2,
+        )
+    except httpx.ReadTimeout:
+        if value is None:
+            raise
+
+        return None
+
     result = ElementTree.fromstring(response.content)
 
     if result.find(f".//{{{RENDER}}}{action}Response") is None:

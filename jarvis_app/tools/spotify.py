@@ -72,7 +72,7 @@ class Spotify:
         else:
             await tell(action)
 
-        return Result("sent", f"{action} {name}".strip(), standby="after_reply" if action == "play" else None)
+        return Result("ok", f"{action} {name}".strip(), standby="after_reply" if action == "play" else None)
 
     async def follow(self) -> None:
         """One change at a time, in order. Stopped mid-dip, it brings the volume back first."""

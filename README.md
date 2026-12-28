@@ -143,7 +143,7 @@ security add-generic-password -a jarvis -s jarvis-switchbot-secret -w
 ```
 
 “AC on” and “AC off” press the same button.
-Jarvis cannot tell whether the AC is on. Check it before repeating an unconfirmed command.
+Jarvis cannot tell whether the AC is on: he presses the button once and takes it as done.
 
 ### Samsung TV setup
 
@@ -175,8 +175,8 @@ def dice(sides: Annotated[int, Field(ge=2, le=100)] = 6) -> Result:
 ```
 
 Jarvis loads the tool at startup and checks arguments against its type hints. Every tool returns a `Result`
-with a status and a factual detail. Use `data` for repeatable queries, `ok` for completed actions, and `sent`
-when only dispatch is known. Other outcomes are `partial`, `needs_input`, `error` and `unknown`.
+with a status and a factual detail. Use `data` for repeatable queries and `ok` for actions, as soon
+as they're sent. Other outcomes are `partial`, `needs_input`, `error` and `unknown`.
 The runner skips duplicate actions within a request. Only the model's final answer goes to speech.
 Make it an `async def` if it waits for anything, like a website or another command: a plain function that waits would
 hold up the microphone. Talking over Jarvis stops it where it waits.

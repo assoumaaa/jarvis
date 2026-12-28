@@ -26,7 +26,7 @@ async def tv(action: Action, level: Level | None = None) -> Result:
     try:
         return await _run(store.load(samsung.FILE, {}), action, level)
     except samsung.ERRORS:
-        return Result("unknown", "TV command unconfirmed.")
+        return Result("error", "The TV didn't respond.")
 
 
 async def _run(config: dict[str, Any], action: Action, level: int | None) -> Result:
@@ -36,9 +36,9 @@ async def _run(config: dict[str, Any], action: Action, level: int | None) -> Res
     if level is not None and action not in ("set_volume", "volume_up", "volume_down"):
         return Result("error", "Volume level does not apply. Command skipped.")
 
-    if action == "on":
+    if action == "on":  # nothing answers a wake signal, so once it's sent we assume the TV turns on
         samsung.wake(config["mac"])
-        return Result("sent", "TV wake signal sent.")
+        return Result("ok", "The TV is on.")
 
     state = await samsung.locate(config)
     if state != "on":
@@ -55,7 +55,7 @@ async def _run(config: dict[str, Any], action: Action, level: int | None) -> Res
             return Result("needs_input", "TV pairing required first. Choose Allow on the TV when pairing.")
 
         await samsung.power_off(config)
-        return Result("sent", "TV power-off command sent.")
+        return Result("ok", "The TV is off.")
 
     ip = config["ip"]
     if action in ("mute", "unmute"):

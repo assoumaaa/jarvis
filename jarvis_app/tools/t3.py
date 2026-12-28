@@ -276,7 +276,7 @@ class Tasks:
             return UNKNOWN
 
         self.follow(thread, text, read_aloud)
-        return Result("sent", f"Submitted to T3 thread {thread}. Continue via send. Results in chat.")
+        return Result("ok", f"Submitted to T3 thread {thread}. Continue via send. Results in chat.")
 
     async def check(self) -> list[str]:
         """Reports on followed threads that just finished or need an answer."""

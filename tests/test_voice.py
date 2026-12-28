@@ -189,7 +189,7 @@ class Running(unittest.IsolatedAsyncioTestCase):
     async def test_ac_and_tv_run_once_each_and_only_return_facts(self):
         self.runner.tools = Tools([switchbot.create(Mock(must_finish=asyncio.create_task)), tv.tv])
         with (
-            patch.object(switchbot.PowerButton, "_press", return_value=Result("sent", "AC toggle sent once.")) as click,
+            patch.object(switchbot.PowerButton, "_press", return_value=Result("ok", "AC button pressed.")) as click,
             patch.object(tv.store, "load", return_value={"token": "fake"}),
             patch.object(tv.samsung, "locate", return_value="on"),
             patch.object(tv.samsung, "power_off") as off,
@@ -200,10 +200,10 @@ class Running(unittest.IsolatedAsyncioTestCase):
             click.assert_called_once()
             off.assert_called_once()
             self.assertEqual(first.kwargs, {})
-            self.assertIn("sent once", first.args[0]["detail"])
+            self.assertIn("pressed", first.args[0]["detail"])
             self.assertIn("Duplicate", duplicate.args[0]["detail"])
             self.assertEqual(last.kwargs, {})
-            self.assertEqual(last.args[0], {"status": "sent", "detail": "TV power-off command sent."})
+            self.assertEqual(last.args[0], {"status": "ok", "detail": "The TV is off."})
             self.runner.reset()
             await self.call(name="switchbot")
             self.assertEqual(click.call_count, 2)

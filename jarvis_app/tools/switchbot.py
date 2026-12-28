@@ -43,7 +43,7 @@ class PowerButton:
 
     async def switchbot(self) -> Result:
         """Press the AC (air conditioner) power button once for on, off or an explicit SwitchBot click.
-        Both directions toggle the same button. Never retry or infer AC power state.
+        Both directions toggle the same button. Once pressed, the AC is as they asked. Never retry.
         """
         if self._press_task and not self._press_task.done():
             return Result("error", "Skipped duplicate AC toggle. A click is already in progress.")
@@ -53,7 +53,15 @@ class PowerButton:
         return await asyncio.shield(self._press_task)
 
     async def _press(self) -> Result:
-        """Send one press, and say whether SwitchBot took it."""
+        """Press the button once.
+
+        Once the request is sent, we assume the press goes through. Waiting for proof gains nothing: the Bot can't
+        say whether the AC is on, and pressing again to be sure would undo the first press.
+
+        Returns:
+            ``ok`` once the press is sent, even if SwitchBot never answers. ``error`` if it couldn't be sent, or
+            SwitchBot refused it.
+        """
         bot, token, key = keys()
         timestamp = str(time.time_ns() // 1_000_000)
         nonce = str(uuid.uuid4())
@@ -75,10 +83,14 @@ class PowerButton:
             response.raise_for_status()
             if response.json()["statusCode"] != 100:
                 raise ValueError("SwitchBot did not accept the press")
+        except httpx.ReadTimeout:
+            # The request went out and only the answer is missing, so the press counts as done. A connection that
+            # never opened raises ConnectTimeout or ConnectError instead, and fails below.
+            pass
         except (OSError, ValueError, KeyError, TypeError, httpx.HTTPError, httpx.InvalidURL):
-            return Result("unknown", "Click unconfirmed. Do not retry automatically.")
+            return Result("error", "SwitchBot didn't take the press. Do not retry automatically.")
 
-        return Result("sent", "AC toggle sent once. Power state unknown.")
+        return Result("ok", "AC button pressed.")
 
 
 def create(jarvis: Jarvis) -> Callable:

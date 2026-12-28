@@ -47,11 +47,7 @@ def create(jarvis: Jarvis) -> Callable:
         chosen = list(lamps.values()) if lamp == "all" else [lamps[lamp]]
         results = await asyncio.gather(*(govee.change(one, power, brightness, rgb, kelvin) for one in chosen))
         statuses = {status for status, _ in results}
-        if statuses <= {"ok", "sent"}:
-            status = "sent" if "sent" in statuses else "ok"
-        else:
-            status = statuses.pop() if len(statuses) == 1 else "partial"
-
-        return Result(status, "; ".join(detail for _, detail in results))
+        status = statuses.pop() if len(statuses) == 1 else "partial"
+        return Result(status, " ".join(detail for _, detail in results))
 
     return lamp

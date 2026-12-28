@@ -34,7 +34,7 @@ class ACToggleTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_one_signed_post_per_click_even_without_response_body_field(self):
         for _ in range(2):
-            self.assertEqual((await self.button.switchbot()).status, "sent")
+            self.assertEqual((await self.button.switchbot()).status, "ok")
         self.assertEqual(len(self.sent), 2)
         self.assertNotEqual(self.sent[0].headers["nonce"], self.sent[1].headers["nonce"])
         for request in self.sent:
@@ -50,10 +50,14 @@ class ACToggleTest(unittest.IsolatedAsyncioTestCase):
             expected = hmac.new(b"secret", message, "sha256").digest()
             self.assertEqual(base64.b64decode(headers["sign"]), expected)
 
+    async def test_a_click_nobody_answers_counts_as_done(self):
+        self.response = httpx.ReadTimeout("no answer")
+        self.assertEqual((await self.button.switchbot()).status, "ok")
+        self.assertEqual(len(self.sent), 1)
+
     async def test_failed_click_never_retries_or_follows_redirects(self):
         for response in (
             httpx.ConnectError("no network"),
-            httpx.ReadTimeout("no answer"),
             httpx.Response(307, headers={"Location": "/another-click"}),
             httpx.Response(503, json={"statusCode": 100}),
             httpx.Response(200, json={"statusCode": 161}),
@@ -63,7 +67,7 @@ class ACToggleTest(unittest.IsolatedAsyncioTestCase):
             with self.subTest(response=response):
                 self.sent.clear()
                 self.response = response
-                self.assertEqual((await self.button.switchbot()).status, "unknown")
+                self.assertEqual((await self.button.switchbot()).status, "error")
                 self.assertEqual(len(self.sent), 1)
 
     async def test_an_interrupted_click_finishes_and_a_second_is_skipped_not_queued(self):
@@ -78,8 +82,8 @@ class ACToggleTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("already in progress", (await asyncio.wait_for(self.button.switchbot(), 1)).detail)
         self.assertEqual(len(self.sent), 1)
         self.answer.set()
-        self.assertEqual((await self.button._press_task).status, "sent")
-        self.assertEqual((await self.button.switchbot()).status, "sent")
+        self.assertEqual((await self.button._press_task).status, "ok")
+        self.assertEqual((await self.button.switchbot()).status, "ok")
         self.assertEqual(len(self.sent), 2)
 
     def test_a_missing_key_leaves_the_tool_out(self):

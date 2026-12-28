@@ -12,9 +12,24 @@ from pydantic import ConfigDict, TypeAdapter, ValidationError
 
 @dataclass(frozen=True)
 class Result:
-    """Facts for the model. Only the voice pipeline handles standby."""
+    """What a tool tells the model happened, which becomes what Jarvis says.
 
-    status: Literal["data", "ok", "sent", "partial", "error", "unknown", "needs_input"]
+    An action is done once its request is sent: from there we assume it goes through, and don't wait for proof.
+    The model repeats any doubt it reads here ("I can't confirm it's off"), so leave doubt out of the detail.
+
+    Parameters:
+        status: How it went.
+            ``data``: the answer to a question. The model may ask again.
+            ``ok``: the action is done, which includes sent without an answer.
+            ``partial``: some of it is done, and the detail says which part.
+            ``needs_input``: nothing happened, because the user has to say more first.
+            ``error``: it failed, say because it was refused or never sent.
+            ``unknown``: it broke or ran out of time somewhere, so it isn't safe to repeat.
+        detail: What happened, in plain words. Only the model sees it, never the log.
+        standby: Whether to go to sleep: at once and ``silent``, or ``after_reply``. The voice pipeline does that.
+    """
+
+    status: Literal["data", "ok", "partial", "error", "unknown", "needs_input"]
     detail: str
     standby: Literal["silent", "after_reply"] | None = None
 

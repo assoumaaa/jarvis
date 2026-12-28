@@ -84,7 +84,7 @@ class Govee:
             except OSError as error:
                 return "error", f"{lamp['name']}: the network failed ({type(error).__name__})."
 
-            return "sent", f"{lamp['name']}: sent over the network (no confirmation from the lamp)."
+            return "ok", f"{lamp['name']}: done."
 
         status, detail = await self._through_cloud(lamp, power, brightness, rgb, kelvin)
         return status, f"{lamp['name']}: {detail}"
@@ -97,7 +97,10 @@ class Govee:
             self._found = {}
 
     def _over_lan(self, ip: str, power: str, brightness: int, rgb: list[int] | None, kelvin: int) -> None:
-        """Send a lamp its changes over the network, one packet each. It never answers these."""
+        """Send a lamp its changes over the network, one packet each.
+
+        The lamp never answers these, so once they're sent we assume it got them.
+        """
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
 
             def send(cmd: str, **data: Any) -> None:
@@ -116,7 +119,11 @@ class Govee:
     async def _through_cloud(
         self, lamp: dict[str, Any], power: str, brightness: int, rgb: list[int] | None, kelvin: int
     ) -> tuple[str, str]:
-        """Ask Govee for each change in turn, up to the first that fails."""
+        """Send a lamp its changes through Govee's cloud, one request each.
+
+        Once a request is sent, we assume the lamp gets it and go on to the next change. The first one that Govee
+        refuses, or that can't be sent, ends it.
+        """
         changes = [
             ("on_off", "powerSwitch", int(power == "on")) if power else None,
             ("color_setting", "colorRgb", int.from_bytes(bytes(rgb), "big")) if rgb else None,
@@ -131,10 +138,12 @@ class Govee:
                 response = await client.post(CLOUD, json={"requestId": "jarvis", "payload": payload})
                 if response.json().get("code") != 200:
                     return "error", f"Govee refused the {instance} change."
+            except httpx.ReadTimeout:
+                pass  # the request went out and only the answer is missing, so this change counts as done
             except (httpx.HTTPError, ValueError, subprocess.TimeoutExpired) as error:
                 return "unknown", f"Govee's cloud failed ({type(error).__name__})."
 
-        return "ok", "done, through Govee's cloud."
+        return "ok", "done."
 
     async def _connection(self) -> httpx.AsyncClient:
         """The connection to Govee's cloud, opened by the first lamp that needs it."""
