@@ -77,7 +77,9 @@ class Spotify:
         else:
             self._normal = level  # heard once he's asleep again
 
-        return Result("ok", f"Volume {level}." if action == "volume" else f"{action} done.")
+        detail = f"Volume {level}." if action == "volume" else f"{action} done."
+        # Asleep right after his reply, so the music comes back up. After a pause there's none to wait for.
+        return Result("ok", detail, standby=None if action == "pause" else "after_reply")
 
     async def _play(self, name: str, on: str) -> Result:
         """Play this, or what was playing, where they asked or else where the music last was."""

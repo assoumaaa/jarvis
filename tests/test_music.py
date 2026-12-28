@@ -150,6 +150,11 @@ class Music(unittest.IsolatedAsyncioTestCase):
         await self.wake(False)
         self.assertEqual(self.volume, 80)
 
+    async def test_he_sleeps_after_his_reply_so_the_music_comes_back(self):
+        for action in ("louder", "quieter", "volume", "next", "previous"):
+            self.assertEqual((await self.spotify(action, level=50)).standby, "after_reply")
+        self.assertIsNone((await self.spotify("pause")).standby)
+
     async def test_skipping_two_songs_skips_two(self):
         await self.spotify("next", steps=2)
         self.assertEqual(self.told, ["next track"] * 2)
