@@ -17,7 +17,7 @@ speakerphone. An LLM works out what you mean, so there are no set phrases to lea
 | With Alexa | With Jarvis |
 | --- | --- |
 | Timers, alarms and reminders | Timers on the Mac, alarms and reminders on your iPhone |
-| Music | Your Spotify playlists, turned down while you talk |
+| Music | Anything on Spotify, turned down while you talk |
 | Smart home | Govee lights, a Samsung TV, a SwitchBot button, and anything a Mac Shortcut can run |
 | Skills | [One Python file each](#add-your-own), which a coding agent can write for you |
 | Routines and preferences | Tell him once and he remembers. No scheduled routines yet |
@@ -35,7 +35,7 @@ he listens in one room.
 | “How long to the airport from home?” | Checks Google Maps in your browser and reads it out |
 | “Set a pasta timer for 8 minutes” | Chimes and tells you when it's done |
 | “Wake me up at 7” · “Remind me to call the bank at 5” | Rings your iPhone like an alarm, and shows in its Reminders |
-| “Play Relax” · “Louder” · “Skip this one” | Controls Spotify, and turns it down while you talk |
+| “Play some Fairuz” · “Louder” · “Skip this one” | Controls Spotify, and turns it down while you talk |
 | “Turn the desk lamp purple” | Controls Govee lights |
 | “Mute the TV and turn the AC off” | Mutes the TV and presses the AC toggle once |
 | “Research standing desks under $400 and make me a page” | Posts the result in T3 chat |
@@ -94,7 +94,7 @@ and tool results including web text, and writes the replies. The default endpoin
 | --- | --- | --- |
 | `mac` | Opens apps and links, runs AppleScript and Shortcuts, moves windows | — |
 | `timer` | Countdowns, spoken here and kept across a restart. Alarms and reminders, on your iPhone | For the iPhone: [a shortcut](#alarms-on-your-iphone) |
-| `spotify` | Plays what you've saved by name, pause, skip and volume | The Spotify app |
+| `spotify` | Plays any artist, song, album or playlist, pause, skip and volume | The Spotify app. To search: [a free key](#music) and Spotify Premium |
 | `browser` | Reads and uses pages in your browser: directions, prices, anything on screen | The Ardia browser and its `ardia` CLI |
 | `memory` | Keeps your preferences, and what worked, across restarts | — |
 | `switchbot` | Presses the AC power button once | SwitchBot Bot in press mode, hub and API credentials |
@@ -109,14 +109,23 @@ else the most recent model in that project or across T3.
 
 ### Music
 
-Put your playlists in `~/Library/Application Support/JarvisMini/spotify.json`, with links from **Share → Copy link**:
+Say “Play some Fairuz” or “Play the album Thriller.” He finds it with Spotify's Web API and plays it in the Spotify app
+on this Mac. For that, [create an app](https://developer.spotify.com/dashboard/create) with your Premium account, with
+`http://127.0.0.1:8000/callback` as its redirect URI (it isn't used), and save its two keys:
+
+```sh
+security add-generic-password -a jarvis -s jarvis-spotify-id -w
+security add-generic-password -a jarvis -s jarvis-spotify-secret -w
+```
+
+He can't see your private playlists. Name those yourself in `~/Library/Application Support/JarvisMini/spotify.json`, with
+links from **Share → Copy link**. This works without a key too:
 
 ```json
 {"Relax": "https://open.spotify.com/playlist/..."}
 ```
 
-Then say “Play Relax.” He controls the Spotify app on this Mac, so there's no account or key to set up. The music dips
-while he's awake: `MUSIC_DIP` in [`settings.py`](jarvis_app/settings.py) sets how far.
+Then say “Play Relax.” The music dips while he's awake: `MUSIC_DIP` in [`settings.py`](jarvis_app/settings.py) sets how far.
 
 ### Teaching Jarvis
 

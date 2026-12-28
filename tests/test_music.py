@@ -4,9 +4,12 @@ import asyncio
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
+
+import httpx
 
 from jarvis_app import store
+from jarvis_app.providers import spotify as catalogue
 from jarvis_app.tools import spotify
 
 
@@ -16,6 +19,7 @@ class Music(unittest.IsolatedAsyncioTestCase):
         store.save("spotify.json", {"Relax": "https://open.spotify.com/playlist/abc?si=1"})
         self.running, self.player, self.volume, self.told = "true", "playing", 80, []
         self.enterContext(patch.object(spotify, "osa", self.osa))
+        self.search = self.enterContext(patch.object(spotify, "search", AsyncMock(return_value=None)))
         self.jarvis = Mock(on_wake=[], background=self.background)
         self.spotify = spotify.create(self.jarvis)
         self.addAsyncCleanup(self.quit)
@@ -43,13 +47,23 @@ class Music(unittest.IsolatedAsyncioTestCase):
             self.told.append(command)
         return {"player state": self.player, "sound volume": str(self.volume)}.get(command, self.running)
 
-    async def test_only_a_saved_playlist_plays(self):
-        self.assertIn("Saved: relax", (await self.spotify("play", "Workout")).detail)
-        self.assertEqual(self.told, [])
+    async def test_a_saved_name_plays_without_a_search(self):
         reply = await self.spotify("play", "relax")
-        self.assertIn("relax", reply.detail)
+        self.assertEqual((reply.status, reply.detail, reply.standby), ("ok", "Playing relax.", "after_reply"))
         self.assertEqual(self.told, ['play track "spotify:playlist:abc"'])
-        self.assertEqual(reply.standby, "after_reply")
+        self.search.assert_not_called()
+
+    async def test_anything_else_is_searched_for(self):
+        self.search.return_value = "spotify:artist:123", "the artist Fairuz"
+        self.assertEqual((await self.spotify("play", "Fairuz")).detail, "Playing the artist Fairuz.")
+        self.search.assert_called_once_with("Fairuz")
+        self.assertEqual(self.told, ['play track "spotify:artist:123"'])
+
+    async def test_without_a_key_only_saved_names_play(self):
+        reply = await self.spotify("play", "Workout")
+        self.assertEqual(reply.status, "error")
+        self.assertIn("Saved: relax", reply.detail)
+        self.assertEqual(self.told, [])
 
     async def test_a_typo_in_the_file_isnt_no_playlists(self):
         (store.STATE / "spotify.json").write_text('{"Relax": "link",}')
@@ -106,3 +120,33 @@ class Music(unittest.IsolatedAsyncioTestCase):
     async def test_skipping_two_songs_skips_two(self):
         await self.spotify("next", steps=2)
         self.assertEqual(self.told, ["next track"] * 2)
+
+
+class Search(unittest.IsolatedAsyncioTestCase):
+    """Finding music, with Spotify's Web API mocked."""
+
+    async def search(self, best, keys=("id", "secret")):
+        self.asked = []
+
+        def answer(request):
+            self.asked.append(request)
+            return httpx.Response(200, json={"access_token": "abc", "best_match": {"items": [best]}})
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(answer))
+        with (
+            patch.object(catalogue, "secret", side_effect=keys),
+            patch.object(catalogue.httpx, "AsyncClient", return_value=client),
+        ):
+            return await catalogue.search("one dance")
+
+    async def test_the_best_match_and_what_to_call_it(self):
+        song = {"type": "track", "name": "One Dance", "uri": "spotify:track:1", "artists": [{"name": "Drake"}]}
+        self.assertEqual(await self.search(song), ("spotify:track:1", "the track One Dance by Drake"))
+        self.assertEqual(self.asked[1].url.params["q"], "one dance")
+        self.assertEqual(self.asked[1].headers["Authorization"], "Bearer abc")
+        artist = {"type": "artist", "name": "Drake", "uri": "spotify:artist:2"}
+        self.assertEqual(await self.search(artist), ("spotify:artist:2", "the artist Drake"))
+
+    async def test_without_a_key_nothing_is_sent(self):
+        self.assertIsNone(await self.search({}, keys=("id", None)))
+        self.assertEqual(self.asked, [])

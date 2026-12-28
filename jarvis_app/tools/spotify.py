@@ -1,4 +1,4 @@
-"""Music through the Spotify app on this Mac. Your playlists go in spotify.json: {"Relax": "a copied Spotify link"}."""
+"""Music through the Spotify app on this Mac: anything on Spotify, or a name of your own for a link in spotify.json."""
 
 import asyncio
 from collections.abc import Callable
@@ -10,6 +10,7 @@ from pydantic import Field
 
 from .. import store
 from ..agent.registry import Jarvis, Result
+from ..providers.spotify import search
 from ..settings import MUSIC_DIP
 from ._cli import osa
 
@@ -43,7 +44,8 @@ class Spotify:
         name: str = "",
         steps: Annotated[int, Field(ge=1, le=5)] = 1,
     ) -> Result:
-        """All music, never the TV's volume. play: a saved playlist by name, or resume without one.
+        """All music, never the TV's volume. play: name is any artist, song, album, playlist or mood in the user's
+        words, e.g. "Blinding Lights The Weeknd" or "Thriller album". Without a name it resumes.
         steps: how many songs to skip ("skip two" is one call with 2), or how much louder or quieter."""
         if action != "play" and not await running():
             return Result("error", "Spotify isn't open.")
@@ -54,12 +56,20 @@ class Spotify:
                 return Result("error", "Can't read spotify.json. It may have a typo.")
 
             links = {key.lower(): link for key, link in links.items()}
-            if name.lower() not in links:
-                return Result("error", f"Not saved. Saved: {', '.join(links) or 'none'}. Links go in spotify.json.")
+            if name.lower() in links:
+                kind, key = links[name.lower()].split("?")[0].split("/")[-2:]
+                found = f"spotify:{kind}:{key}", name
+            else:
+                found = await search(name)
 
-            kind, key = links[name.lower()].split("?")[0].split("/")[-2:]
-            await tell(f'play track "spotify:{kind}:{key}"')
-        elif action in ("louder", "quieter"):
+            if not found:
+                return Result("error", f"Can't search without a Spotify key. Saved: {', '.join(links) or 'none'}.")
+
+            uri, title = found
+            await tell(f'play track "{uri}"')
+            return Result("ok", f"Playing {title}.", standby="after_reply")
+
+        if action in ("louder", "quieter"):
             volume = int(await tell("sound volume")) if self._normal is None else self._normal
             volume = max(0, min(100, volume + (15 if action == "louder" else -15) * steps))
             if self._normal is None:
@@ -72,7 +82,7 @@ class Spotify:
         else:
             await tell(action)
 
-        return Result("ok", f"{action} {name}".strip(), standby="after_reply" if action == "play" else None)
+        return Result("ok", f"{action} done.", standby="after_reply" if action == "play" else None)
 
     async def follow(self) -> None:
         """One change at a time, in order. Stopped mid-dip, it brings the volume back first."""
