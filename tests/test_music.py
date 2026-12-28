@@ -1,6 +1,8 @@
 """Music, with the Spotify app mocked."""
 
 import asyncio
+import functools
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -19,7 +21,8 @@ class Music(unittest.IsolatedAsyncioTestCase):
         store.save("spotify.json", {"Relax": "https://open.spotify.com/playlist/abc?si=1"})
         self.running, self.player, self.volume, self.told = "true", "playing", 80, []
         self.enterContext(patch.object(spotify, "osa", self.osa))
-        self.search = self.enterContext(patch.object(spotify, "search", AsyncMock(return_value=None)))
+        self.search = self.enterContext(patch.object(spotify, "search", AsyncMock()))
+        self.elsewhere = self.enterContext(patch.object(spotify, "play", AsyncMock(return_value="Kitchen")))
         self.jarvis = Mock(on_wake=[], background=self.background)
         self.spotify = spotify.create(self.jarvis)
         self.addAsyncCleanup(self.quit)
@@ -59,17 +62,37 @@ class Music(unittest.IsolatedAsyncioTestCase):
         self.search.assert_called_once_with("Fairuz")
         self.assertEqual(self.told, ['play track "spotify:artist:123"'])
 
-    async def test_without_a_key_only_saved_names_play(self):
-        reply = await self.spotify("play", "Workout")
-        self.assertEqual(reply.status, "error")
-        self.assertIn("Saved: relax", reply.detail)
-        self.assertEqual(self.told, [])
+    async def test_it_plays_on_another_speaker_when_asked(self):
+        await self.wake(True)
+        reply = await self.spotify("play", "relax", on="speaker")
+        self.assertEqual((reply.status, reply.detail), ("ok", "Playing relax on Kitchen."))
+        self.elsewhere.assert_called_once_with("Speaker", "spotify:playlist:abc")
+        self.assertEqual(self.volume, 80)  # the Mac isn't left quiet
+        await self.wake(True)
+        self.elsewhere.return_value = None
+        self.assertEqual((await self.spotify("play", on="speaker")).status, "error")
+        self.assertLessEqual(self.volume, spotify.MUSIC_DIP)  # still quiet, as he's still listening
+
+    async def test_the_app_opens_to_control_the_speaker(self):
+        self.running = "false"
+        await self.spotify("play", on="speaker")
+        self.elsewhere.assert_called_once_with("Speaker", "")
+        self.assertEqual(self.told, ["launch"])
+
+    async def test_back_on_the_mac(self):
+        await self.spotify("play", on="mac")
+        self.elsewhere.assert_called_once_with("Computer", "")
+        self.running = "false"  # Spotify can't see a closed app, but opening it plays here
+        await self.spotify("play", on="mac")
+        self.elsewhere.assert_called_once()
+        self.assertEqual(self.told, ["launch", "play"])
 
     async def test_a_typo_in_the_file_isnt_no_playlists(self):
         (store.STATE / "spotify.json").write_text('{"Relax": "link",}')
         self.assertIn("Can't read", (await self.spotify("play", "Relax")).detail)
         (store.STATE / "spotify.json").unlink()
-        self.assertIn("Saved: none", (await self.spotify("play", "Relax")).detail)
+        self.search.return_value = "spotify:track:1", "the track Relax"
+        self.assertEqual((await self.spotify("play", "Relax")).detail, "Playing the track Relax.")
 
     async def test_only_play_opens_a_closed_spotify(self):
         self.running = "false"
@@ -103,6 +126,16 @@ class Music(unittest.IsolatedAsyncioTestCase):
         await self.wake(False)
         self.assertEqual(self.volume, 95)
 
+    async def test_an_exact_volume_also_waits_for_the_dip_to_end(self):
+        self.assertEqual((await self.spotify("volume")).status, "needs_input")
+        self.assertEqual((await self.spotify("volume", level=50)).detail, "Volume 50.")
+        self.assertIn(self.volume, (49, 50))
+        await self.wake(True)
+        await self.spotify("volume", level=70)
+        self.assertLessEqual(self.volume, spotify.MUSIC_DIP)
+        await self.wake(False)
+        self.assertEqual(self.volume, 70)
+
     async def test_paused_music_is_left_alone(self):
         self.player = "paused"
         await self.wake(True)
@@ -122,31 +155,64 @@ class Music(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.told, ["next track"] * 2)
 
 
-class Search(unittest.IsolatedAsyncioTestCase):
-    """Finding music, with Spotify's Web API mocked."""
+class WebAPI(unittest.IsolatedAsyncioTestCase):
+    """Finding music and playing it on other devices, with Spotify's Web API mocked."""
 
-    async def search(self, best, keys=("id", "secret")):
-        self.asked = []
+    def setUp(self):
+        self.asked, self.signs_in = [], True
+        self.answers = {
+            "/v1/me/player/devices": {
+                "devices": [
+                    {"id": "1", "type": "Computer", "name": "Mac"},
+                    {"id": "2", "type": "Speaker", "name": "Echo"},
+                ]
+            },
+            "/v1/tracks/one": {"uri": "spotify:track:one", "album": {"uri": "spotify:album:views"}},
+        }
+        self.enterContext(patch.object(catalogue, "secret", side_effect=lambda name: name))
+        client = functools.partial(httpx.AsyncClient, transport=httpx.MockTransport(self.answer))
+        self.enterContext(patch.object(catalogue.httpx, "AsyncClient", client))
 
-        def answer(request):
-            self.asked.append(request)
-            return httpx.Response(200, json={"access_token": "abc", "best_match": {"items": [best]}})
+    def answer(self, request):
+        if request.url.path == "/api/token":
+            return httpx.Response(200, json={"access_token": "abc"}) if self.signs_in else httpx.Response(400)
 
-        client = httpx.AsyncClient(transport=httpx.MockTransport(answer))
-        with (
-            patch.object(catalogue, "secret", side_effect=keys),
-            patch.object(catalogue.httpx, "AsyncClient", return_value=client),
-        ):
-            return await catalogue.search("one dance")
+        self.assertEqual(request.headers["Authorization"], "Bearer abc")
+        self.asked.append(request)
+        return httpx.Response(200, json=self.answers.get(request.url.path, {}))
 
     async def test_the_best_match_and_what_to_call_it(self):
-        song = {"type": "track", "name": "One Dance", "uri": "spotify:track:1", "artists": [{"name": "Drake"}]}
-        self.assertEqual(await self.search(song), ("spotify:track:1", "the track One Dance by Drake"))
-        self.assertEqual(self.asked[1].url.params["q"], "one dance")
-        self.assertEqual(self.asked[1].headers["Authorization"], "Bearer abc")
-        artist = {"type": "artist", "name": "Drake", "uri": "spotify:artist:2"}
-        self.assertEqual(await self.search(artist), ("spotify:artist:2", "the artist Drake"))
+        best = {"type": "track", "name": "One Dance", "uri": "spotify:track:one", "artists": [{"name": "Drake"}]}
+        self.answers["/v1/search"] = {"best_match": {"items": [best]}}
+        self.assertEqual(await catalogue.search("one dance"), ("spotify:track:one", "the track One Dance by Drake"))
+        self.assertEqual(self.asked[0].url.params["q"], "one dance")
+        self.answers["/v1/search"]["best_match"]["items"] = [{"type": "artist", "name": "Drake", "uri": "x"}]
+        self.assertEqual(await catalogue.search("drake"), ("x", "the artist Drake"))
 
-    async def test_without_a_key_nothing_is_sent(self):
-        self.assertIsNone(await self.search({}, keys=("id", None)))
+    async def test_playing_on_a_speaker(self):
+        self.assertEqual(await catalogue.play("Speaker", "spotify:artist:drake"), "Echo")
+        self.assertEqual(self.asked[-1].url.params["device_id"], "2")
+        self.assertEqual(json.loads(self.asked[-1].content), {"context_uri": "spotify:artist:drake"})
+
+    async def test_a_song_goes_on_with_its_album(self):
+        await catalogue.play("Speaker", "spotify:track:one")
+        music = {"context_uri": "spotify:album:views", "offset": {"uri": "spotify:track:one"}}
+        self.assertEqual(json.loads(self.asked[-1].content), music)
+
+    async def test_without_music_what_plays_now_moves(self):
+        self.assertEqual(await catalogue.play("Computer"), "Mac")
+        self.assertEqual(self.asked[-1].url.path, "/v1/me/player")
+        self.assertEqual(json.loads(self.asked[-1].content), {"device_ids": ["1"], "play": True})
+
+    async def test_a_missing_speaker_plays_nothing(self):
+        self.answers["/v1/me/player/devices"] = {"devices": []}
+        self.assertIsNone(await catalogue.play("Speaker", "spotify:artist:drake"))
+        self.assertEqual(len(self.asked), 1)
+
+    async def test_a_missing_key_or_an_old_login_says_so(self):
+        self.signs_in = False
+        with self.assertRaisesRegex(PermissionError, "new login"):
+            await catalogue.play("Speaker")
+        with patch.object(catalogue, "secret", return_value=None), self.assertRaisesRegex(PermissionError, "key"):
+            await catalogue.search("drake")
         self.assertEqual(self.asked, [])

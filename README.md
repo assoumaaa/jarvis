@@ -94,7 +94,7 @@ and tool results including web text, and writes the replies. The default endpoin
 | --- | --- | --- |
 | `mac` | Opens apps and links, runs AppleScript and Shortcuts, moves windows | — |
 | `timer` | Countdowns, spoken here and kept across a restart. Alarms and reminders, on your iPhone | For the iPhone: [a shortcut](#alarms-on-your-iphone) |
-| `spotify` | Plays any artist, song, album or playlist, pause, skip and volume | The Spotify app. To search: [a free key](#music) and Spotify Premium |
+| `spotify` | Plays any artist, song, album or playlist, on the Mac or an Echo, pause, skip and volume | The Spotify app. To search: [a free key](#music) and Spotify Premium |
 | `browser` | Reads and uses pages in your browser: directions, prices, anything on screen | The Ardia browser and its `ardia` CLI |
 | `memory` | Keeps your preferences, and what worked, across restarts | — |
 | `switchbot` | Presses the AC power button once | SwitchBot Bot in press mode, hub and API credentials |
@@ -111,11 +111,18 @@ else the most recent model in that project or across T3.
 
 Say “Play some Fairuz” or “Play the album Thriller.” He finds it with Spotify's Web API and plays it in the Spotify app
 on this Mac. For that, [create an app](https://developer.spotify.com/dashboard/create) with your Premium account, with
-`http://127.0.0.1:8000/callback` as its redirect URI (it isn't used), and save its two keys:
+`http://127.0.0.1:8000/callback` as its redirect URI, and save its two keys:
 
 ```sh
 security add-generic-password -a jarvis -s jarvis-spotify-id -w
 security add-generic-password -a jarvis -s jarvis-spotify-secret -w
+```
+
+To say “Play Fairuz on the Alexa” or “Move the music to the Mac”, link Spotify in the Alexa app and let Jarvis control
+your speakers, which Spotify asks for again every six months:
+
+```sh
+.venv/bin/python -m jarvis_app.providers.spotify
 ```
 
 He can't see your private playlists. Name those yourself in `~/Library/Application Support/JarvisMini/spotify.json`, with

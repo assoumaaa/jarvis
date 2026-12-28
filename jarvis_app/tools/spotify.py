@@ -10,7 +10,7 @@ from pydantic import Field
 
 from .. import store
 from ..agent.registry import Jarvis, Result
-from ..providers.spotify import search
+from ..providers.spotify import play, search
 from ..settings import MUSIC_DIP
 from ._cli import osa
 
@@ -40,49 +40,73 @@ class Spotify:
 
     async def spotify(
         self,
-        action: Literal["play", "pause", "next", "previous", "louder", "quieter"],
+        action: Literal["play", "pause", "next", "previous", "louder", "quieter", "volume"],
         name: str = "",
         steps: Annotated[int, Field(ge=1, le=5)] = 1,
+        level: Annotated[int, Field(ge=0, le=100)] | None = None,
+        on: Annotated[
+            Literal["mac", "speaker"],
+            Field(description="For play, only if they say where. speaker is their Alexa, Echo or other speaker."),
+        ] = "",
     ) -> Result:
-        """All music, never the TV's volume. play: name is any artist, song, album, playlist or mood in the user's
-        words, e.g. "Blinding Lights The Weeknd" or "Thriller album". Without a name it resumes.
-        steps: how many songs to skip ("skip two" is one call with 2), or how much louder or quieter."""
+        """All music, on the Mac or on their Alexa, never the TV's volume. play: name is any artist, song, album,
+        playlist or mood in the user's words, e.g. "Blinding Lights The Weeknd" or "Thriller album". Without a name
+        it resumes, or moves to on.
+        next: "skip this one" is a call too, never only words.
+        steps: how many songs to skip ("skip two" is one call with 2), or how much louder or quieter.
+        volume: set it to level, e.g. 50 for "50%". Also when they say "the volume" without saying whose."""
         if action != "play" and not await running():
             return Result("error", "Spotify isn't open.")
 
-        if action == "play" and name:
+        if action == "play":
+            return await self._play(name, on)
+
+        if action in ("louder", "quieter"):
+            volume = int(await tell("sound volume")) if self._normal is None else self._normal
+            level = max(0, min(100, volume + (15 if action == "louder" else -15) * steps))
+
+        if action == "pause":
+            await tell("pause")
+        elif action in ("next", "previous"):
+            for _ in range(steps):
+                await tell(f"{action} track")
+        elif level is None:
+            return Result("needs_input", "Volume level missing.")
+        elif self._normal is None:
+            await tell(f"set sound volume to {level}")
+        else:
+            self._normal = level  # heard once he's asleep again
+
+        return Result("ok", f"Volume {level}." if action == "volume" else f"{action} done.")
+
+    async def _play(self, name: str, on: str) -> Result:
+        """Play this, or what was playing, where they asked or else where the music last was."""
+        uri, title = "", "the music"
+        if name:
             links = store.load("spotify.json", None if (store.STATE / "spotify.json").exists() else {})
             if links is None:
                 return Result("error", "Can't read spotify.json. It may have a typo.")
 
-            links = {key.lower(): link for key, link in links.items()}
-            if name.lower() in links:
-                kind, key = links[name.lower()].split("?")[0].split("/")[-2:]
-                found = f"spotify:{kind}:{key}", name
+            link = {key.lower(): link for key, link in links.items()}.get(name.lower())
+            if link:
+                kind, key = link.split("?")[0].split("/")[-2:]
+                uri, title = f"spotify:{kind}:{key}", name
             else:
-                found = await search(name)
+                uri, title = await search(name)
 
-            if not found:
-                return Result("error", f"Can't search without a Spotify key. Saved: {', '.join(links) or 'none'}.")
+        if on == "speaker" or (on == "mac" and await running()):
+            await self._dip(False)  # the volume of the device it leaves goes back up first
+            device = await play("Speaker" if on == "speaker" else "Computer", uri)
+            if not device:
+                await self._dip(True)  # nothing moved, and he's still listening
+                return Result("error", "Spotify doesn't see that device. It may be off or asleep.")
 
-            uri, title = found
-            await tell(f'play track "{uri}"')
-            return Result("ok", f"Playing {title}.", standby="after_reply")
-
-        if action in ("louder", "quieter"):
-            volume = int(await tell("sound volume")) if self._normal is None else self._normal
-            volume = max(0, min(100, volume + (15 if action == "louder" else -15) * steps))
-            if self._normal is None:
-                await tell(f"set sound volume to {volume}")
-            else:
-                self._normal = volume
-        elif action in ("next", "previous"):
-            for _ in range(steps):
-                await tell(f"{action} track")
+            await tell("launch")  # if it's closed: pausing, skipping and volume go through it, on the speaker too
+            title += f" on {device}"
         else:
-            await tell(action)
+            await tell(f'play track "{uri}"' if uri else "play")
 
-        return Result("ok", f"{action} done.", standby="after_reply" if action == "play" else None)
+        return Result("ok", f"Playing {title}.", standby="after_reply")
 
     async def follow(self) -> None:
         """One change at a time, in order. Stopped mid-dip, it brings the volume back first."""
