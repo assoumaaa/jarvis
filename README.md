@@ -94,7 +94,7 @@ and tool results including web text, and writes the replies. The default endpoin
 | --- | --- | --- |
 | `mac` | Opens apps and links, runs AppleScript and Shortcuts, moves windows | — |
 | `timer` | Countdowns, spoken here and kept across a restart. Alarms and reminders, on your iPhone | For the iPhone: [a shortcut](#alarms-on-your-iphone) |
-| `spotify` | Plays any artist, song, album or playlist, on the Mac or an Echo, pause, skip and volume | The Spotify app. To search: [a free key](#music) and Spotify Premium |
+| `spotify` | Plays any artist, song, album or playlist, on the Mac or an Echo, pause, skip, shuffle and volume | The Spotify app. To search: [a free key](#music) and Spotify Premium |
 | `browser` | Reads and uses pages in your browser: directions, prices, anything on screen | The Ardia browser and its `ardia` CLI |
 | `memory` | Keeps your preferences, and what worked, across restarts | — |
 | `switchbot` | Presses the AC power button once | SwitchBot Bot in press mode, hub and API credentials |

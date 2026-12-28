@@ -40,7 +40,9 @@ class Spotify:
 
     async def spotify(
         self,
-        action: Literal["play", "pause", "next", "previous", "louder", "quieter", "volume"],
+        action: Literal[
+            "play", "pause", "next", "previous", "louder", "quieter", "volume", "shuffle_on", "shuffle_off"
+        ],
         name: str = "",
         steps: Annotated[int, Field(ge=1, le=5)] = 1,
         level: Annotated[int, Field(ge=0, le=100)] | None = None,
@@ -70,6 +72,8 @@ class Spotify:
         elif action in ("next", "previous"):
             for _ in range(steps):
                 await tell(f"{action} track")
+        elif action in ("shuffle_on", "shuffle_off"):
+            await tell(f"set shuffling to {'true' if action == 'shuffle_on' else 'false'}")
         elif level is None:
             return Result("needs_input", "Volume level missing.")
         elif self._normal is None:

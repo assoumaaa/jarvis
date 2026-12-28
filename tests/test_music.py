@@ -155,6 +155,11 @@ class Music(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await self.spotify(action, level=50)).standby, "after_reply")
         self.assertIsNone((await self.spotify("pause")).standby)
 
+    async def test_shuffle_goes_on_and_off(self):
+        for action in ("shuffle_on", "shuffle_off"):
+            self.assertEqual((await self.spotify(action)).status, "ok")
+        self.assertEqual(self.told, ["set shuffling to true", "set shuffling to false"])
+
     async def test_skipping_two_songs_skips_two(self):
         await self.spotify("next", steps=2)
         self.assertEqual(self.told, ["next track"] * 2)
