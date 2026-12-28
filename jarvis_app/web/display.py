@@ -9,10 +9,10 @@ import secrets
 import socket
 from ipaddress import IPv4Address, ip_network
 
-from websockets.asyncio.server import broadcast, serve
+from websockets.asyncio.server import ServerConnection, broadcast, serve
 from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
-from websockets.http11 import Response
+from websockets.http11 import Request, Response
 
 from .. import menu
 from ..settings import STATE, STATIC
@@ -23,7 +23,7 @@ FILES = {"": ("display.html", "text/html; charset=utf-8"), "hud.js": ("hud.js", 
          "display.js": ("display.js", "text/javascript")}  # fmt: skip
 
 
-def address():
+def address() -> str | None:
     """This Mac's address on a private network, or None. Connecting a UDP socket sends nothing."""
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
@@ -35,7 +35,8 @@ def address():
     return ip if any(IPv4Address(ip) in net for net in NETWORKS) else None
 
 
-def display_code():
+def display_code() -> str:
+    """The private code in the link, made once and kept."""
     path = STATE / "display-code"
     if not path.exists():
         path.touch(mode=0o600)
@@ -45,16 +46,21 @@ def display_code():
 
 
 class Display:
-    def __init__(self):
+    """The page and the connections it's open on."""
+
+    def __init__(self) -> None:
+        """Start with him off and nobody watching."""
         self.clients = set()
         self.state = '["off",0]'
         self.path = f"/{display_code()}/"
 
-    def update(self, mode, level=0):
+    def update(self, mode: str, level: int = 0) -> None:
+        """Tell every open page what he's doing, and how loud he is, 0 to 100."""
         self.state = json.dumps([mode, level])
         broadcast(self.clients, self.state)
 
-    async def client(self, ws):
+    async def client(self, ws: ServerConnection) -> None:
+        """Keep one page up to date until it closes, or says anything."""
         self.clients.add(ws)
         try:
             await ws.send(self.state)
@@ -65,7 +71,8 @@ class Display:
         finally:
             self.clients.discard(ws)
 
-    def route(self, conn, request):
+    def route(self, conn: ServerConnection, request: Request) -> Response | None:
+        """Answer a request for one of its own files, or let the WebSocket through. The rest isn't found."""
         if request.path == self.path.rstrip("/"):  # old bookmarks had no trailing slash
             response = conn.respond(307, "")
             response.headers["Location"] = self.path
@@ -82,7 +89,7 @@ class Display:
         headers = {"Content-Type": mime, "Content-Length": str(len(body)), "Cache-Control": "no-store"}
         return Response(200, "OK", Headers(headers), body)
 
-    async def run(self):
+    async def run(self) -> None:
         """Serve on the Wi-Fi address, following it if it changes."""
         while True:
             ip = address()

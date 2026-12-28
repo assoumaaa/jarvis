@@ -8,19 +8,22 @@ The talk button wakes him, or cancels and sends him back to sleep. A timer or a 
 
 import asyncio
 from collections import deque
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 from loguru import logger
 from pipecat.audio.vad.vad_analyzer import VADState
 from pipecat.frames.frames import (
+    Frame,
     InputAudioRawFrame,
     LLMMessagesAppendFrame,
     SystemFrame,
     TTSAudioRawFrame,
     TTSSpeakFrame,
 )
-from pipecat.processors.frame_processor import FrameProcessor
+from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
 from ..settings import MODELS, SPEAKING_RATE, WAKE_THRESHOLD
 from . import services
@@ -30,7 +33,7 @@ ONSET = 4  # frames kept from before speech starts
 LONGEST = 188  # 15 s: continuous sound (music, TV) isn't a request
 
 
-def chime(rate):
+def chime(rate: int) -> bytes:
     """Two soft rising notes: "I'm listening". As bot audio, it starts Pipecat's wait for the user."""
     t = np.arange(int(0.17 * rate)) / rate
     audio = np.zeros(int(0.27 * rate))
@@ -68,7 +71,16 @@ class Announce(SystemFrame):
 
 
 class WakeGate(FrameProcessor):
-    def __init__(self, on_change, forget, **kwargs):
+    """Keeps the microphone from the rest of the pipeline until something wakes him."""
+
+    def __init__(self, on_change: Callable[[bool], None], forget: Callable[[], None], **kwargs: Any) -> None:
+        """Load the wake word model, asleep.
+
+        Args:
+            on_change: Called with True as he wakes and False as he goes back to sleep.
+            forget: Clears the conversation, when the talk button cancels.
+            **kwargs: Passed on to Pipecat's processor.
+        """
         super().__init__(**kwargs)
         from openwakeword import Model
 
@@ -81,10 +93,11 @@ class WakeGate(FrameProcessor):
             inference_framework="onnx",
         )
         self.vad = services.voice_detector()
-        self.recent = deque(maxlen=PREROLL)
-        self.segment, self.voiced = [], False
+        self.recent: deque[InputAudioRawFrame] = deque(maxlen=PREROLL)
+        self.segment, self.voiced = [], False  # the utterance being heard, and whether it's speech
 
-    async def process_frame(self, frame, direction):
+    async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
+        """Wake, sleep or speak up when told to. Asleep, keep the audio here."""
         await super().process_frame(frame, direction)
         if isinstance(frame, Toggle):
             await (self.sleep(forget=True) if self.awake else self.open(chime=True))
@@ -97,7 +110,8 @@ class WakeGate(FrameProcessor):
         else:
             await self.push_frame(frame, direction)
 
-    async def listen(self, frame):
+    async def listen(self, frame: InputAudioRawFrame) -> None:
+        """Listen for his name, asleep: the wake word first, then whole utterances."""
         self.recent.append(frame)
         if max(self.wake.predict(np.frombuffer(frame.audio, dtype="<i2")).values()) >= WAKE_THRESHOLD:
             logger.info("gate   wake word")
@@ -122,19 +136,19 @@ class WakeGate(FrameProcessor):
                 await self.open()  # the words are known: no need to replay the audio
                 await self.ask(text + OVERHEARD)
 
-    async def ask(self, text):
+    async def ask(self, text: str) -> None:
         """Hand the model a message as if the user had said it. Pipecat waits until nobody is talking."""
         await self.push_frame(LLMMessagesAppendFrame([{"role": "user", "content": text}], run_llm=True))
 
-    async def announce(self, frame):
-        """Awake afterwards, so "thanks" or "show me" needs no name."""
+    async def announce(self, frame: Announce) -> None:
+        """Speak up unasked. Awake afterwards, so "thanks" or "show me" needs no name."""
         await self.open(chime=not frame.report)
         if frame.report:
             await self.ask(REPORT + frame.text)
         else:
             await self.push_frame(TTSSpeakFrame(frame.text, append_to_context=False))
 
-    async def open(self, frames=(), *, chime=False):
+    async def open(self, frames: Iterable[InputAudioRawFrame] = (), *, chime: bool = False) -> None:
         """Wake up, handing on what was just said (the name, the request's first words)."""
         self.wake.reset()
         self.recent.clear()
@@ -150,7 +164,7 @@ class WakeGate(FrameProcessor):
             await self.push_frame(frame)  # transcriber's one-second buffer has let the request's first words go by
             await asyncio.sleep(0.01)
 
-    async def sleep(self, forget=False):
+    async def sleep(self, forget: bool = False) -> None:
         """Back to waiting for the name. Cancelling also stops him mid-sentence and clears the conversation."""
         if forget:
             await self.broadcast_interruption()

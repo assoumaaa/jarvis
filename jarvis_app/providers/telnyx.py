@@ -9,5 +9,6 @@ API = "https://api.telnyx.com/v2/ai"
 MODEL = "deepseek-ai/DeepSeek-V4.1-Flash-1214"
 
 
-def key():
+def key() -> str | None:
+    """The API key, from the environment or the Keychain."""
     return os.getenv("TELNYX_API_KEY") or secret("jarvis-telnyx-api-key")

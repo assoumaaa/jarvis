@@ -4,13 +4,15 @@ import asyncio
 import functools
 import re
 import time
+from collections.abc import AsyncGenerator
 from concurrent.futures import ThreadPoolExecutor
+from typing import Any
 
 import numpy as np
 from loguru import logger
 from pipecat.audio.vad.silero import SileroVADAnalyzer
 from pipecat.audio.vad.vad_analyzer import VADParams
-from pipecat.frames.frames import TranscriptionFrame, TTSAudioRawFrame
+from pipecat.frames.frames import Frame, TranscriptionFrame, TTSAudioRawFrame
 from pipecat.services.settings import STTSettings, TTSSettings
 from pipecat.services.stt_service import SegmentedSTTService
 from pipecat.services.tts_service import TTSService
@@ -28,14 +30,14 @@ SPEAKER = ThreadPoolExecutor(1, "speak")  # a cancelled reply can leave a senten
 CALLED = re.compile(r"j[ae]r[vb]|\warvis")  # "Jarvis", or misheard: "Jervis", "Jarbes", "Tarvis". Not "Paris" or "jar"
 
 
-def addressed(text):
+def addressed(text: str) -> bool:
     """Worth asking the model about: his name, or how it was misheard, among the first or last two words ("Hey
     Jarvis, ...", "Good night, Jarvis"). Whether it was said to him, the model can tell: see tools/ignore.py."""
     words = re.findall(r"[a-z']+", text.lower())
     return any(CALLED.match(word) for word in words[:2] + words[-2:])
 
 
-def voice_detector():
+def voice_detector() -> SileroVADAnalyzer:
     """Tells speech from other sound, and where a phrase ends."""
     detector = SileroVADAnalyzer(sample_rate=HEARING_RATE, params=VADParams(stop_secs=PAUSE, min_volume=QUIETEST))
     detector.set_sample_rate(HEARING_RATE)
@@ -43,7 +45,8 @@ def voice_detector():
 
 
 @functools.cache
-def recogniser():
+def recogniser() -> Any:
+    """The speech recognition model, loaded and warmed up once."""
     from mlx_audio.stt.utils import load_model
 
     model = load_model(str(TRANSCRIBE))
@@ -51,32 +54,42 @@ def recogniser():
     return model
 
 
-def transcribe(pcm):
+def transcribe(pcm: bytes) -> str:
+    """The words in some speech. It blocks, so it runs in WORKER."""
     audio = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768
     limit = 8 + int(8 * len(audio) / HEARING_RATE)  # tokens: more than 8 a second isn't speech but the model looping
     return recogniser().generate(audio, language="en", max_tokens=limit).text.strip()
 
 
-async def transcribed(pcm):
+async def transcribed(pcm: bytes) -> str:
+    """The words in some speech, while everything else goes on."""
     return await asyncio.get_running_loop().run_in_executor(WORKER, transcribe, pcm)
 
 
 class TranscribeSTT(SegmentedSTTService):
     """Transcribes each phrase the voice detector finds. Audio never leaves the Mac."""
 
-    def __init__(self, **kwargs):
+    def __init__(self, **kwargs: Any) -> None:
+        """Describe the model to Pipecat. It loads in recogniser().
+
+        Args:
+            **kwargs: Passed on to Pipecat's service.
+        """
         settings = STTSettings(model=TRANSCRIBE.name, language=Language.EN)
         super().__init__(settings=settings, ttfs_p99_latency=PAUSE + 0.3, **kwargs)  # after your last word
 
     @property
-    def wants_wav_segments(self):
-        return False  # raw 16-bit PCM
+    def wants_wav_segments(self) -> bool:
+        """No: raw 16-bit PCM."""
+        return False
 
     @property
-    def segment_sample_rate(self):
+    def segment_sample_rate(self) -> int:
+        """What the model takes."""
         return HEARING_RATE
 
-    async def run_stt(self, audio: bytes):
+    async def run_stt(self, audio: bytes) -> AsyncGenerator[Frame, None]:
+        """Transcribe one phrase. Silence and noise give nothing."""
         began = time.monotonic()
         text = await transcribed(audio)
         length, took = len(audio) / (2 * HEARING_RATE), (time.monotonic() - began) * 1000
@@ -87,7 +100,8 @@ class TranscribeSTT(SegmentedSTTService):
 
 
 @functools.cache
-def voice():
+def voice() -> Any:
+    """The speech model with his voice, loaded and warmed up once."""
     from neutts import NeuTTSMini, neutts_mini
 
     neutts_mini.print = lambda *_: None  # it announces a seed per sentence, and stdout is the menu bar app's
@@ -100,7 +114,8 @@ def voice():
     return model
 
 
-def speak(text):
+def speak(text: str) -> bytes:
+    """A sentence as 16-bit audio. It blocks, so it runs in SPEAKER."""
     audio = voice().infer(text, speaker=NAME)
     return (np.tanh(VOICE_GAIN * audio) * 32767).astype("<i2").tobytes()  # louder, without clipping
 
@@ -108,7 +123,12 @@ def speak(text):
 class NeuTTS(TTSService):
     """A whole sentence at a time: making one takes about a tenth of a second."""
 
-    def __init__(self, **kwargs):
+    def __init__(self, **kwargs: Any) -> None:
+        """Describe the model to Pipecat. It loads in voice().
+
+        Args:
+            **kwargs: Passed on to Pipecat's service.
+        """
         settings = TTSSettings(model=NEUTTS.name, voice=NAME, language=Language.EN)
         super().__init__(
             push_start_frame=True,
@@ -118,7 +138,8 @@ class NeuTTS(TTSService):
             **kwargs,
         )
 
-    async def run_tts(self, text: str, context_id: str):
+    async def run_tts(self, text: str, context_id: str) -> AsyncGenerator[Frame, None]:
+        """Speak one sentence. What can't be pronounced becomes a moment of silence."""
         began = time.monotonic()
         try:
             audio = await asyncio.get_running_loop().run_in_executor(SPEAKER, speak, text)

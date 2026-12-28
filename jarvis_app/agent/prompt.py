@@ -1,9 +1,12 @@
 """What the model is told: Jarvis's instructions, the time now, the user's profile and the conversation so far."""
 
 import time
+from collections.abc import Callable
 from datetime import datetime
+from typing import Any
 
-from pipecat.frames.frames import LLMContextFrame, LLMUpdateSettingsFrame
+from pipecat.frames.frames import Frame, LLMContextFrame, LLMUpdateSettingsFrame
+from pipecat.processors.aggregators.llm_context import LLMContext
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 from pipecat.services.openai.llm import OpenAILLMService
 
@@ -16,7 +19,8 @@ MEMORY = 300  # seconds: after this long without a word, a new request starts a 
 KEEP = 24  # messages of history the model sees, besides its instructions
 
 
-def system_prompt(now=None):
+def system_prompt(now: datetime | None = None) -> str:
+    """The instructions, then the time, the user's profile and Jarvis's notes as they are now."""
     clock = (now or datetime.now().astimezone()).strftime("%A, %d %B %Y, %H:%M %Z")
     user = profile.read()
     if user is None:
@@ -31,11 +35,21 @@ class Prompt(FrameProcessor):
     """Before each request reaches the model: the time and profile now, and memory that expires. Only requests
     pass here: after a tool, Pipecat sends the context back up to the model directly."""
 
-    def __init__(self, on_request, clock=time.monotonic, **kwargs):
+    def __init__(
+        self, on_request: Callable[[], None], clock: Callable[[], float] = time.monotonic, **kwargs: Any
+    ) -> None:
+        """Start with no conversation.
+
+        Args:
+            on_request: Called as each new request arrives.
+            clock: Seconds that only go up. Tests pass their own.
+            **kwargs: Passed on to Pipecat's processor.
+        """
         super().__init__(**kwargs)
         self.on_request, self.clock, self.last = on_request, clock, 0.0
 
-    async def process_frame(self, frame, direction):
+    async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
+        """Bring the instructions up to date before a new request goes on to the model."""
         await super().process_frame(frame, direction)
         if isinstance(frame, LLMContextFrame) and direction == FrameDirection.DOWNSTREAM:
             if self.refresh(frame.context):
@@ -45,7 +59,7 @@ class Prompt(FrameProcessor):
 
         await self.push_frame(frame, direction)
 
-    def refresh(self, context):
+    def refresh(self, context: LLMContext) -> bool:
         """Trim the history. True for a new request, rather than the round after a tool call."""
         history = list(context.get_messages())
         request = bool(history) and history[-1].get("role") == "user"

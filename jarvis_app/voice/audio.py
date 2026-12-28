@@ -7,9 +7,20 @@ the room and not Jarvis: then no echo rules are needed.
 import asyncio
 import struct
 import time
+from collections.abc import Callable
+from typing import Any
 
 import numpy as np
-from pipecat.frames.frames import CancelFrame, EndFrame, InputAudioRawFrame, InterruptionFrame, OutputAudioRawFrame
+from pipecat.frames.frames import (
+    CancelFrame,
+    EndFrame,
+    Frame,
+    InputAudioRawFrame,
+    InterruptionFrame,
+    OutputAudioRawFrame,
+    StartFrame,
+)
+from pipecat.processors.frame_processor import FrameDirection
 from pipecat.transports.base_input import BaseInputTransport
 from pipecat.transports.base_output import BaseOutputTransport
 from pipecat.transports.base_transport import TransportParams
@@ -29,7 +40,8 @@ PARAMS = TransportParams(
 )
 
 
-async def helper():
+async def helper() -> asyncio.subprocess.Process:
+    """Start the native helper: microphone audio on its stdout, speech on its stdin."""
     return await asyncio.create_subprocess_exec(
         *map(str, (HELPER, HEARING_RATE, FRAME, SPEAKING_RATE)),
         stdin=asyncio.subprocess.PIPE,
@@ -38,24 +50,35 @@ async def helper():
 
 
 class Microphone(BaseInputTransport):
-    def __init__(self, process, **kwargs):
+    """Reads what the helper hears, a frame at a time, for as long as the pipeline runs."""
+
+    def __init__(self, process: asyncio.subprocess.Process, **kwargs: Any) -> None:
+        """Get ready. Reading begins with the pipeline.
+
+        Args:
+            process: The running audio helper.
+            **kwargs: Passed on to Pipecat's transport.
+        """
         super().__init__(PARAMS, **kwargs)
         self._process, self._reader = process, None
 
-    async def start(self, frame):
+    async def start(self, frame: StartFrame) -> None:
+        """Start reading, once."""
         await super().start(frame)
         await self.set_transport_ready(frame)
         self._reader = self._reader or self.create_task(self._read(), "microphone")
 
-    async def stop(self, frame: EndFrame):
+    async def stop(self, frame: EndFrame) -> None:
+        """Stop reading as the pipeline ends."""
         await super().stop(frame)
         await self.cancel_task(self._reader)
 
-    async def cancel(self, frame: CancelFrame):
+    async def cancel(self, frame: CancelFrame) -> None:
+        """Stop reading at once."""
         await super().cancel(frame)
         await self.cancel_task(self._reader)
 
-    async def _read(self):
+    async def _read(self) -> None:
         count = 0
         while data := await self._process.stdout.read(FRAME):  # empty when the helper stops: Jarvis restarts
             if len(data) < FRAME:
@@ -70,22 +93,34 @@ class Microphone(BaseInputTransport):
 class Speaker(BaseOutputTransport):
     """Hands speech to the helper about as fast as it plays, so talking over him has little to throw away."""
 
-    def __init__(self, process, on_level=None, **kwargs):
+    def __init__(
+        self, process: asyncio.subprocess.Process, on_level: Callable[[int], None] | None = None, **kwargs: Any
+    ) -> None:
+        """Get ready, with nothing to play.
+
+        Args:
+            process: The running audio helper.
+            on_level: Called with how loud each piece of speech is, 0 to 100, for the status page.
+            **kwargs: Passed on to Pipecat's transport.
+        """
         super().__init__(PARAMS, **kwargs)
         self._process, self._on_level = process, on_level
         self._ends = 0.0  # when the speech already handed over will have played
 
-    async def start(self, frame):
+    async def start(self, frame: StartFrame) -> None:
+        """Tell Pipecat the speaker is ready."""
         await super().start(frame)
         await self.set_transport_ready(frame)
 
-    async def process_frame(self, frame, direction):
+    async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
+        """Fall silent at once when the user talks over him."""
         await super().process_frame(frame, direction)
         if isinstance(frame, InterruptionFrame):
             self._send(b"")  # stop playing now
             self._ends = 0.0
 
-    async def write_frame(self, frame) -> bool:
+    async def write_frame(self, frame: Frame) -> bool:
+        """Hand over a piece of speech, then wait until it has nearly played."""
         if not isinstance(frame, OutputAudioRawFrame):
             return False
 
@@ -101,6 +136,7 @@ class Speaker(BaseOutputTransport):
 
         return True
 
-    def _send(self, pcm):
+    def _send(self, pcm: bytes) -> None:
+        """Write to the helper: a length, then that much audio. None at all means stop playing."""
         if self._process.returncode is None:
             self._process.stdin.write(struct.pack("<I", len(pcm)) + pcm)

@@ -1,6 +1,8 @@
 """What's the user's own, as JSON they edit in Jarvis's folder: their profile and their lamps."""
 
 import os
+from pathlib import Path
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -12,6 +14,8 @@ TEMPLATE = CONFIG / "profile.example.json"
 
 
 class Profile(BaseModel):
+    """Facts about the user that every request carries to the model."""
+
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     name: str = ""
     city: str = ""
@@ -22,7 +26,7 @@ class Profile(BaseModel):
     )  # names speech recognition misspells: the model knows to look for them
 
 
-def create():
+def create() -> Path:
     """The profile file, created from the example (readable only by you) if it doesn't exist."""
     FILE.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -34,7 +38,7 @@ def create():
     return FILE
 
 
-def read():
+def read() -> Profile | None:
     """The profile, an empty one if there's no file, or None if it doesn't parse."""
     try:
         return Profile.model_validate_json(FILE.read_text())
@@ -44,6 +48,6 @@ def read():
         return None
 
 
-def lamps():
+def lamps() -> list[dict[str, Any]]:
     """The Govee lamps listed in lamps.json, in the format of config/lamps.example.json."""
     return load("lamps.json", [])

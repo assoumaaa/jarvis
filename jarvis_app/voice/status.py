@@ -1,5 +1,7 @@
 """What Jarvis is doing, for the menu bar and the status display: standby, listening, thinking or speaking."""
 
+from typing import Any
+
 from pipecat.frames.frames import (
     BotStartedSpeakingFrame,
     BotStoppedSpeakingFrame,
@@ -18,20 +20,30 @@ from pipecat.observers.base_observer import BaseObserver, FramePushed
 from pipecat.turns.user_turn_completion import USER_TURN_COMPLETE_MARKER
 
 from .. import menu
+from ..web.display import Display
 
 # An incomplete-turn marker, an interruption, or a failure ends the wait.
 DONE_THINKING = (UserStartedSpeakingFrame, InterruptionFrame, LLMMarkerFrame, ErrorFrame)
 
 
 class Status(BaseObserver):
-    def __init__(self, display=None, **kwargs):
+    """Works out his mode from the frames that go by, and shows it when it changes."""
+
+    def __init__(self, display: Display | None = None, **kwargs: Any) -> None:
+        """Start out asleep, with nothing shown yet.
+
+        Args:
+            display: The status page, if there is one. The menu bar is always told.
+            **kwargs: Passed on to Pipecat's observer.
+        """
         super().__init__(**kwargs)
         self.display = display
         self.awake = self.thinking = self.speaking = False
         self.active_calls = set()
         self.mode = None
 
-    async def on_push_frame(self, data: FramePushed):
+    async def on_push_frame(self, data: FramePushed) -> None:
+        """Update from a frame, the first time it's passed on."""
         frame = data.frame
         if not data.first_push:
             return
@@ -55,7 +67,7 @@ class Status(BaseObserver):
 
         self.show()
 
-    def gate(self, awake):
+    def gate(self, awake: bool) -> None:
         """The wake gate opened or closed."""
         if not awake:
             self.active_calls.clear()
@@ -64,7 +76,8 @@ class Status(BaseObserver):
         self.thinking = self.thinking and awake  # asleep, nothing is coming
         self.show()
 
-    def show(self, level=0):
+    def show(self, level: int = 0) -> None:
+        """Send the mode to the menu bar if it changed, and to the display with how loud he is."""
         if self.speaking:
             mode = "speaking"
         elif self.thinking or self.active_calls:

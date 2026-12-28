@@ -8,7 +8,8 @@ import sys
 from .settings import STATE
 
 
-def main():
+def main() -> None:
+    """Open the profile, or run Jarvis if he isn't already running."""
     command = (sys.argv[1:] or ["listen"])[0]
     if command == "profile":
         from . import profile

@@ -5,4 +5,12 @@ target-version = "py311"
 quote-style = "preserve"
 
 [lint]
-select = ["E", "F", "I", "UP", "B"]
+select = [
+    "E", "F", "I", "UP", "B",
+    "ANN",  # every function says what it takes and returns
+    "D1",  # every module, class, __init__ and public function says what it's for
+]
+ignore = ["ANN401"]  # Any is fine for what Pipecat or a device decides
+
+[lint.per-file-ignores]
+"tests/*" = ["ANN", "D1"]  # their names say what they check
