@@ -1,7 +1,7 @@
 """Music through the Spotify app on this Mac. Your playlists go in spotify.json: {"Relax": "a copied Spotify link"}."""
 
-import atexit
-from concurrent.futures import ThreadPoolExecutor
+import asyncio
+from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -9,52 +9,43 @@ from loguru import logger
 from pydantic import Field
 
 from .. import store
-from ..agent.registry import Result
+from ..agent.registry import Jarvis, Result
 from ..settings import MUSIC_DIP
 from ._cli import osa
 
 
-def available():
+def available() -> bool:
+    """Whether the Spotify app is on this Mac."""
     return Path("/Applications/Spotify.app").exists()
 
 
-def tell(command):
-    return osa(f'tell application "Spotify" to {command}')
+async def tell(command: str) -> str:
+    """One command to Spotify, in AppleScript. Telling it anything opens it."""
+    return await osa(f'tell application "Spotify" to {command}')
 
 
-def running():
-    return osa('application "Spotify" is running') == "true"  # telling it anything would open it
+async def running() -> bool:
+    """Whether it's open. Asking doesn't open it."""
+    return await osa('application "Spotify" is running') == "true"
 
 
-def create(jarvis):
-    normal = None  # the volume to go back to, while the music is dipped
+class Spotify:
+    """The music tool, which also turns the music down while Jarvis is awake."""
 
-    def dip(awake):
-        nonlocal normal
-        with logger.catch(message="music  couldn't change the volume", level="WARNING"):
-            if (not awake and normal is None) or not running():
-                return
+    def __init__(self) -> None:
+        """Start with the music at its own volume."""
+        self.changes: asyncio.Queue[bool] = asyncio.Queue()  # True as he wakes, False as he goes back to sleep
+        self._normal: int | None = None  # the volume to go back to, while the music is dipped
 
-            volume = int(tell("sound volume"))
-            if abs(volume - MUSIC_DIP) > 1:  # Spotify rounds. Further off, they changed it by hand: keep that
-                normal = None
-
-            if awake and normal is None and volume > MUSIC_DIP and tell("player state") == "playing":
-                normal = volume
-                tell(f"set sound volume to {MUSIC_DIP}")
-            elif not awake and normal is not None:
-                tell(f"set sound volume to {min(100, normal + 1)}")  # it rounds down, a point quieter each time
-                normal = None
-
-    def spotify(
+    async def spotify(
+        self,
         action: Literal["play", "pause", "next", "previous", "louder", "quieter"],
         name: str = "",
         steps: Annotated[int, Field(ge=1, le=5)] = 1,
     ) -> Result:
         """All music, never the TV's volume. play: a saved playlist by name, or resume without one.
         steps: how many songs to skip ("skip two" is one call with 2), or how much louder or quieter."""
-        nonlocal normal
-        if action != "play" and not running():
+        if action != "play" and not await running():
             return Result("error", "Spotify isn't open.")
 
         if action == "play" and name:
@@ -67,23 +58,52 @@ def create(jarvis):
                 return Result("error", f"Not saved. Saved: {', '.join(links) or 'none'}. Links go in spotify.json.")
 
             kind, key = links[name.lower()].split("?")[0].split("/")[-2:]
-            tell(f'play track "spotify:{kind}:{key}"')
+            await tell(f'play track "spotify:{kind}:{key}"')
         elif action in ("louder", "quieter"):
-            volume = int(tell("sound volume")) if normal is None else normal
+            volume = int(await tell("sound volume")) if self._normal is None else self._normal
             volume = max(0, min(100, volume + (15 if action == "louder" else -15) * steps))
-            if normal is None:
-                tell(f"set sound volume to {volume}")
+            if self._normal is None:
+                await tell(f"set sound volume to {volume}")
             else:
-                normal = volume
+                self._normal = volume
         elif action in ("next", "previous"):
             for _ in range(steps):
-                tell(f"{action} track")
+                await tell(f"{action} track")
         else:
-            tell(action)
+            await tell(action)
 
         return Result("sent", f"{action} {name}".strip(), standby="after_reply" if action == "play" else None)
 
-    pool = ThreadPoolExecutor(1)  # in order, without holding up the microphone
-    jarvis.on_wake.append(lambda awake: pool.submit(dip, awake))
-    atexit.register(dip, False)  # stopped while the music is dipped
-    return spotify
+    async def follow(self) -> None:
+        """One change at a time, in order. Stopped mid-dip, it brings the volume back first."""
+        try:
+            while True:
+                await self._dip(await self.changes.get())
+        finally:
+            await self._dip(False)
+
+    async def _dip(self, awake: bool) -> None:
+        """Turn the music down as he wakes, and back up after."""
+        with logger.catch(message="music  couldn't change the volume", level="WARNING"):
+            if (not awake and self._normal is None) or not await running():
+                return
+
+            volume = int(await tell("sound volume"))
+            if abs(volume - MUSIC_DIP) > 1:  # Spotify rounds. Further off, they changed it by hand: keep that
+                self._normal = None
+
+            if awake and self._normal is None and volume > MUSIC_DIP and await tell("player state") == "playing":
+                self._normal = volume
+                await tell(f"set sound volume to {MUSIC_DIP}")
+            elif not awake and self._normal is not None:
+                # A point more, because Spotify rounds down: otherwise it would end up quieter each time.
+                await tell(f"set sound volume to {min(100, self._normal + 1)}")
+                self._normal = None
+
+
+def create(jarvis: Jarvis) -> Callable:
+    """The tool, with the music dipping while Jarvis is awake."""
+    spotify = Spotify()
+    jarvis.on_wake.append(spotify.changes.put_nowait)
+    jarvis.background(spotify.follow())
+    return spotify.spotify

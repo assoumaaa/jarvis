@@ -16,7 +16,7 @@ from .voice.pipeline import Voice
 from .web.display import Display
 
 
-def start_log():
+def start_log() -> None:
     """Keep normal logs to timings and events. Framework debug logs can contain private data."""
     debug = bool(os.getenv("JARVIS_DEBUG"))
     logger.remove()
@@ -31,20 +31,23 @@ def start_log():
     )
 
 
-def pass_on_presses(voice, closed):
+def pass_on_presses(voice: Voice, closed: asyncio.Event) -> None:
+    """Read the talk button until the menu bar app goes away. Reading blocks, so this has its own thread."""
     for _ in menu.presses():
         voice.toggle()
 
     voice.loop.call_soon_threadsafe(closed.set)
 
 
-async def listen():
+async def listen() -> None:
+    """Run Jarvis, logging why he stopped if it was an error."""
     start_log()
     with logger.catch(message="Stopped by an error", reraise=True):
         await run()
 
 
-async def run():
+async def run() -> None:
+    """Load the models, start every part, and wait until one of them ends."""
     if not (audio.HELPER.exists() and services.NEUTTS.exists()):
         sys.exit("Run ./setup.sh first: it builds the audio helper and downloads the voice.")
 
@@ -86,3 +89,4 @@ async def run():
             job.cancel()
 
         await asyncio.gather(*jobs, return_exceptions=True)
+        await voice.finished()

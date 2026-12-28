@@ -19,6 +19,7 @@ VOICE = "oscar"  # or "amelia". A voice.mtv of your own replaces either: see the
 VOICE_GAIN = 2.2  # they speak quietly, except Amelia, who needs about 1
 MUSIC_DIP = 20  # Spotify's volume while he's awake, 0 to 100. 100 leaves the music alone
 WAITS = (5, 10)  # seconds he waits after ◐ (you stopped mid-sentence) and ○ ("give me a second")
+TIMEOUT = 25  # seconds a tool can take
 
 # All audio is 16-bit mono.
 HEARING_RATE = 16000  # what the wake word, the voice detector and speech recognition take
@@ -26,7 +27,7 @@ SPEAKING_RATE = 24000
 FRAME = 2560  # bytes: the 80 ms of hearing the wake word takes at a time
 
 
-def secret(service):
+def secret(service: str) -> str | None:
     """A Keychain item (account "jarvis"), else None."""
     out = subprocess.run(
         ["security", "find-generic-password", "-a", "jarvis", "-s", service, "-w"],

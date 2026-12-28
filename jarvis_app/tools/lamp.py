@@ -1,29 +1,32 @@
 """The user's Govee lamps, by short name ("desk" for "Desk Lamp") or all together."""
 
-from concurrent.futures import ThreadPoolExecutor
-from contextvars import copy_context
+import asyncio
+from collections.abc import Callable
 from typing import Annotated, Literal
 
 from pydantic import Field
 
 from .. import profile
-from ..agent.registry import Result
-from ..providers import govee
+from ..agent.registry import Jarvis, Result
+from ..providers.govee import Govee
 
 Channel = Annotated[int, Field(ge=0, le=255)]
 RGB = Annotated[list[Channel], Field(min_length=3, max_length=3, description="Red, green, blue channels in order.")]
 
 
-def available():
+def available() -> bool:
+    """Whether any lamps are listed in lamps.json."""
     return bool(profile.lamps())
 
 
-def create(jarvis):
+def create(jarvis: Jarvis) -> Callable:
+    """The tool, with these lamps' names as the only ones it takes."""
     lamps = {lamp["name"].lower().removesuffix(" lamp"): lamp for lamp in profile.lamps()}
     aliases = "; ".join(f"{name}: {', '.join(lamp['aliases'])}" for name, lamp in lamps.items() if lamp.get("aliases"))
+    govee = Govee()
     govee.addresses()  # look for them on the network now, before the first request
 
-    def lamp(
+    async def lamp(
         lamp: Annotated[Literal[*lamps, "all"], Field(description="Also known as " + aliases if aliases else None)],
         power: Literal["on", "off"] = "",
         brightness: Annotated[int, Field(ge=1, le=100)] = 0,
@@ -42,12 +45,7 @@ def create(jarvis):
             return Result("needs_input", "Say what to change: power, brightness, colour or white temperature.")
 
         chosen = list(lamps.values()) if lamp == "all" else [lamps[lamp]]
-        with ThreadPoolExecutor(len(chosen)) as pool:
-            jobs = [
-                pool.submit(copy_context().run, govee.change, one, power, brightness, rgb, kelvin) for one in chosen
-            ]
-            results = [job.result() for job in jobs]
-
+        results = await asyncio.gather(*(govee.change(one, power, brightness, rgb, kelvin) for one in chosen))
         statuses = {status for status, _ in results}
         if statuses <= {"ok", "sent"}:
             status = "sent" if "sent" in statuses else "ok"

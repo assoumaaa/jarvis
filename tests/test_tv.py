@@ -1,17 +1,18 @@
 """TV behavior without sending network commands."""
 
+import asyncio
 import json
 import unittest
-from unittest.mock import call, patch
+from unittest.mock import AsyncMock, call, patch
 
 import httpx
 
 from jarvis_app.agent.registry import Result, Tools
 from jarvis_app.providers import samsung
-from jarvis_app.tools.tv import _lock, tv
+from jarvis_app.tools.tv import tv
 
 
-class TV(unittest.TestCase):
+class TV(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.config = {"id": "tv", "ip": "192.0.2.3", "mac": "02:00:00:00:00:01"}
         self.enterContext(patch.object(samsung.store, "load", return_value=self.config))
@@ -21,19 +22,19 @@ class TV(unittest.TestCase):
         self.wake = self.enterContext(patch.object(samsung, "wake"))
         self.pair = self.enterContext(patch.object(samsung, "pair_remote"))
 
-    def test_voice_schema_and_levels(self):
+    async def test_voice_schema_and_levels(self):
         tools = Tools([tv])
         schema = next(tools.schemas())
         self.assertEqual(schema.required, ["action"])
         self.assertNotIn("say", schema.properties)
         for level in (-1, 101, True, "30"):
-            self.assertIn("Invalid", tools.run("tv", {"action": "set_volume", "level": level}).detail)
-        self.assertIsInstance(tv("set_volume"), Result)
+            self.assertIn("Invalid", (await tools.run("tv", {"action": "set_volume", "level": level})).detail)
+        self.assertIsInstance(await tv("set_volume"), Result)
         self.sound.assert_not_called()
-        tools.run("tv", {"action": "set_volume", "level": 0})
+        await tools.run("tv", {"action": "set_volume", "level": 0})
         self.sound.assert_called_once_with(self.config["ip"], "Volume", 0)
 
-    def test_relative_level_and_explicit_mute(self):
+    async def test_relative_level_and_explicit_mute(self):
         ip = self.config["ip"]
         for action, steps, target in (
             ("volume_up", None, 41),
@@ -43,119 +44,131 @@ class TV(unittest.TestCase):
         ):
             with self.subTest(action=action, steps=steps):
                 self.sound.reset_mock()
-                tv(action, steps)
+                await tv(action, steps)
                 self.assertEqual(self.sound.call_args_list, [call(ip, "Volume"), call(ip, "Volume", target)])
         self.sound.reset_mock()
-        tv("mute")
-        tv("unmute")
+        await tv("mute")
+        await tv("unmute")
         self.assertEqual(self.sound.call_args_list, [call(ip, "Mute", True), call(ip, "Mute", False)])
 
-    def test_volume_question_never_writes(self):
+    async def test_volume_question_never_writes(self):
         self.sound.side_effect = [40, 1]
-        self.assertEqual(tv("volume").detail, "TV volume is 40, muted.")
+        self.assertEqual((await tv("volume")).detail, "TV volume is 40, muted.")
         ip = self.config["ip"]
         self.assertEqual(self.sound.call_args_list, [call(ip, "Volume"), call(ip, "Mute")])
 
-    def test_busy_tv_never_queues_another_command(self):
-        with _lock:
-            self.assertIn("skipped", tv("off").detail)
-        self.locate.assert_not_called()
+    async def test_talking_over_jarvis_leaves_the_tv_alone(self):
+        self.config["token"] = "test"
+        looking = asyncio.Event()
+
+        async def locate(_):
+            looking.set()
+            await asyncio.sleep(5)
+
+        self.locate.side_effect = locate
+        task = asyncio.create_task(tv("off"))
+        await asyncio.wait_for(looking.wait(), 5)
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
         self.power_off.assert_not_called()
 
-    def test_no_toggle_for_wake_or_missing_tv(self):
-        tv("on")
+    async def test_no_toggle_for_wake_or_missing_tv(self):
+        await tv("on")
         self.wake.assert_called_once_with(self.config["mac"])
         self.config["token"] = "test"
         for state in ("standby", "unknown"):
             self.locate.return_value = state
-            tv("off")
-            tv("volume_up")
+            await tv("off")
+            await tv("volume_up")
         self.sound.assert_not_called()
         self.power_off.assert_not_called()
 
-    def test_pair_only_by_request_and_no_retry(self):
-        tv("off")
+    async def test_pair_only_by_request_and_no_retry(self):
+        await tv("off")
         self.pair.assert_not_called()
         self.power_off.assert_not_called()
         self.config["token"] = "revoked"
-        tv("pair")
+        await tv("pair")
         self.pair.assert_called_once_with(self.config)
         self.power_off.side_effect = TimeoutError
-        self.assertEqual(tv("off").status, "unknown")
+        self.assertEqual((await tv("off")).status, "unknown")
         self.power_off.assert_called_once_with(self.config)
 
 
-class Provider(unittest.TestCase):
-    def test_wrong_tv_at_old_address(self):
+class Provider(unittest.IsolatedAsyncioTestCase):
+    async def test_wrong_tv_at_old_address(self):
         config = {"id": "tv", "ip": "192.0.2.3"}
+
+        async def discover():
+            yield "192.0.2.4"
+
         with (
             patch.object(
                 samsung,
                 "describe",
                 side_effect=[{"duid": "other", "PowerState": "on"}, {"duid": "tv", "PowerState": "on"}],
             ),
-            patch.object(samsung, "discover", return_value=["192.0.2.4"]),
+            patch.object(samsung, "discover", discover),
             patch.object(samsung.store, "save") as save,
         ):
-            self.assertEqual(samsung.locate(config), "on")
+            self.assertEqual(await samsung.locate(config), "on")
             self.assertEqual(config["ip"], "192.0.2.4")
             save.assert_called_once()
 
-    @patch.object(samsung.httpx, "post")
-    def test_sound_get_set_zero_and_wrong_response(self, post):
+    @patch.object(samsung, "fetch")
+    async def test_sound_get_set_zero_and_wrong_response(self, fetch):
         def response(body):
-            return httpx.Response(
-                200, text=f'<root xmlns:u="{samsung.RENDER}">{body}</root>', request=httpx.Request("POST", "http://tv")
-            )
+            return httpx.Response(200, text=f'<root xmlns:u="{samsung.RENDER}">{body}</root>')
 
-        post.side_effect = [
+        fetch.side_effect = [
             response("<u:GetVolumeResponse><CurrentVolume>40</CurrentVolume></u:GetVolumeResponse>"),
             response("<u:SetVolumeResponse/>"),
             response("<u:SetMuteResponse/>"),
         ]
-        self.assertEqual(samsung.sound("tv", "Volume"), 40)
-        samsung.sound("tv", "Volume", 0)
-        self.assertIn("<DesiredVolume>0</DesiredVolume>", post.call_args.kwargs["content"])
+        self.assertEqual(await samsung.sound("tv", "Volume"), 40)
+        await samsung.sound("tv", "Volume", 0)
+        self.assertIn("<DesiredVolume>0</DesiredVolume>", fetch.call_args.kwargs["content"])
         with self.assertRaises(ValueError):
-            samsung.sound("tv", "Volume", 20)
+            await samsung.sound("tv", "Volume", 20)
 
     @patch.object(samsung, "_save")
     @patch.object(samsung.ssl, "get_server_certificate", return_value="new-cert")
-    def test_pairing_never_sends_a_key_or_replaces_credentials_on_denial(self, certificate, save):
+    async def test_pairing_never_sends_a_key_or_replaces_credentials_on_denial(self, certificate, save):
         config = {"id": "tv", "ip": "192.0.2.3", "token": "old", "certificate": "old-cert"}
         with patch.object(samsung.ssl, "SSLContext"), patch.object(samsung, "connect") as connect:
-            ws = connect.return_value.__enter__.return_value
+            ws = connect.return_value.__aenter__.return_value = AsyncMock()
             ws.recv.side_effect = [
                 '{"event":"ms.channel.unauthorized"}',
                 '{"event":"ms.channel.ready"}',
                 '{"event":"ms.channel.connect","data":{"token":"new"}}',
             ]
             with self.assertRaises(ValueError):
-                samsung.pair_remote(config)
+                await samsung.pair_remote(config)
             save.assert_not_called()
             self.assertEqual(config["token"], "old")
             self.assertEqual(config["certificate"], "old-cert")
-            samsung.pair_remote(config)
+            await samsung.pair_remote(config)
             self.assertNotIn("token=", connect.call_args.args[0])
             save.assert_called_once_with(dict(config, token="new", certificate="new-cert"))
             ws.send.assert_not_called()
 
-    def test_off_rechecks_identity_and_state(self):
+    async def test_off_rechecks_identity_and_state(self):
         config = {"id": "tv", "ip": "192.0.2.3", "token": "test", "certificate": "test"}
         with (
             patch.object(samsung.ssl, "SSLContext"),
             patch.object(samsung, "connect") as connect,
             patch.object(samsung, "describe") as describe,
         ):
-            ws = connect.return_value.__enter__.return_value
+            ws = connect.return_value.__aenter__.return_value = AsyncMock()
             ws.recv.return_value = '{"event":"ms.channel.connect"}'
             for device, state in (("tv", "standby"), ("other", "on")):
                 describe.return_value = {"duid": device, "PowerState": state}
                 with self.assertRaises(ValueError):
-                    samsung.power_off(config)
+                    await samsung.power_off(config)
             ws.send.assert_not_called()
             describe.return_value = {"duid": "tv", "PowerState": "on"}
-            samsung.power_off(config)
+            await samsung.power_off(config)
             ws.send.assert_called_once()
             self.assertEqual(json.loads(ws.send.call_args.args[0])["params"]["DataOfCmd"], "KEY_POWER")
 

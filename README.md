@@ -178,6 +178,8 @@ Jarvis loads the tool at startup and checks arguments against its type hints. Ev
 with a status and a factual detail. Use `data` for repeatable queries, `ok` for completed actions, and `sent`
 when only dispatch is known. Other outcomes are `partial`, `needs_input`, `error` and `unknown`.
 The runner skips duplicate actions within a request. Only the model's final answer goes to speech.
+Make it an `async def` if it waits for anything, like a website or another command: a plain function that waits would
+hold up the microphone. Talking over Jarvis stops it where it waits.
 See [tool setup](jarvis_app/tools/__init__.py) for availability checks and background notifications.
 
 ## Get started

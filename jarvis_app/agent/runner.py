@@ -2,27 +2,39 @@
 
 import asyncio
 import time
-from subprocess import TimeoutExpired
+from collections.abc import Callable
 
 from loguru import logger
 from pipecat.frames.frames import FunctionCallResultProperties
 from pipecat.services.llm_service import FunctionCallParams
 
-from .deadline import tool_budget
-from .registry import Result
+from ..settings import TIMEOUT
+from .registry import Result, Tools
 
 CALLS = 8
 NO_REPLY = FunctionCallResultProperties(run_llm=False)
 
 
 class Runner:
-    def __init__(self, tools, sleep):
+    """Runs what the model calls, one at a time: each action once a request, and a limited number of them.
+
+    Talking over Jarvis cancels the call that's running, and with it whatever the tool was waiting for.
+    """
+
+    def __init__(self, tools: Tools, sleep: Callable[[], None]) -> None:
+        """Start with no request under way.
+
+        Args:
+            tools: What the model can call.
+            sleep: Sends Jarvis back to waiting for his name.
+        """
         self.tools = tools
         self.sleep = sleep
-        self.limited = None
+        self.limited = None  # the context told to stop calling tools, and its setting before that
         self.reset()
 
-    def reset(self):
+    def reset(self) -> None:
+        """Forget the last request, as a new one arrives."""
         if self.limited is not None:
             context, choice = self.limited
             context.set_tool_choice(choice)
@@ -32,12 +44,14 @@ class Runner:
         self.completed = []
         self.sleep_after_reply = False
 
-    def replied(self):
+    def replied(self) -> None:
+        """Jarvis finished speaking: sleep now if a tool asked for that."""
         if self.sleep_after_reply:
             self.sleep_after_reply = False
             self.sleep()
 
-    async def call(self, params: FunctionCallParams):
+    async def call(self, params: FunctionCallParams) -> None:
+        """Run one tool call from the model and hand it the result."""
         name, args = params.function_name, dict(params.arguments or {})
         self.calls += 1
         if self.calls > CALLS:  # a provider ignored tool_choice="none"
@@ -56,9 +70,9 @@ class Runner:
 
         started = time.monotonic()
         try:
-            with tool_budget():
-                result = await asyncio.to_thread(self.tools.run, name, args)
-        except (TimeoutError, TimeoutExpired):
+            async with asyncio.timeout(TIMEOUT - 1):  # so the result reaches Pipecat before its own timeout
+                result = await self.tools.run(name, args)
+        except TimeoutError:
             result = Result("unknown", "Timed out. Do not retry automatically.")
         except Exception as error:
             logger.warning(f"tool   {name} failed: {type(error).__name__}")

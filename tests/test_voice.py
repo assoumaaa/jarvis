@@ -4,7 +4,6 @@ import asyncio
 import contextlib
 import io
 import struct
-import threading
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
@@ -32,7 +31,7 @@ from pipecat.frames.frames import (
 from pipecat.tests.utils import SleepFrame, WaitUntilFrame, run_test
 from pipecat.turns.user_stop.llm_turn_completion.llm_extension import LLMTurnCompletionLLMExtension
 
-from jarvis_app.agent import deadline, prompt, runner
+from jarvis_app.agent import prompt, runner
 from jarvis_app.agent.registry import Result, Tools
 from jarvis_app.agent.reply import FinalReply
 from jarvis_app.settings import FRAME, HEARING_RATE, SPEAKING_RATE
@@ -170,7 +169,7 @@ class Running(unittest.IsolatedAsyncioTestCase):
     async def call(self, run=None, name="lamp", **arguments):
         llm, callback = Mock(push_frame=AsyncMock()), AsyncMock()
         if run is not None:
-            self.runner.tools = Mock(run=run)
+            self.runner.tools = Mock(run=run)  # an AsyncMock, as Tools.run is async
         await self.runner.call(
             SimpleNamespace(
                 arguments=arguments, function_name=name, llm=llm, result_callback=callback, context=self.context
@@ -182,15 +181,15 @@ class Running(unittest.IsolatedAsyncioTestCase):
 
     async def test_tool_logs_exclude_arguments_and_results(self):
         with patch.object(runner.logger, "info") as log:
-            await self.call(Mock(return_value=Result("ok", "private result")), args=["private argument"])
+            await self.call(AsyncMock(return_value=Result("ok", "private result")), args=["private argument"])
         message = log.call_args.args[0]
         self.assertIn("lamp", message)
         self.assertNotIn("private", message)
 
     async def test_ac_and_tv_run_once_each_and_only_return_facts(self):
-        self.runner.tools = Tools([switchbot.switchbot, tv.tv])
+        self.runner.tools = Tools([switchbot.create(Mock(must_finish=asyncio.create_task)), tv.tv])
         with (
-            patch.object(switchbot, "_press") as click,
+            patch.object(switchbot.PowerButton, "_press", return_value=Result("sent", "AC toggle sent once.")) as click,
             patch.object(tv.store, "load", return_value={"token": "fake"}),
             patch.object(tv.samsung, "locate", return_value="on"),
             patch.object(tv.samsung, "power_off") as off,
@@ -201,7 +200,7 @@ class Running(unittest.IsolatedAsyncioTestCase):
             click.assert_called_once()
             off.assert_called_once()
             self.assertEqual(first.kwargs, {})
-            self.assertIn("unknown", first.args[0]["detail"])
+            self.assertIn("sent once", first.args[0]["detail"])
             self.assertIn("Duplicate", duplicate.args[0]["detail"])
             self.assertEqual(last.kwargs, {})
             self.assertEqual(last.args[0], {"status": "sent", "detail": "TV power-off command sent."})
@@ -223,9 +222,9 @@ class Running(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.sleep.call_count, 2)
 
     async def test_playback_only_sleeps_if_it_was_the_last_action(self):
-        play = Mock(return_value=Result("sent", "Play", standby="after_reply"))
+        play = AsyncMock(return_value=Result("ok", "Play", standby="after_reply"))
         await self.call(play, name="spotify")
-        await self.call(Mock(return_value=Result("needs_input", "Missing lamp")))
+        await self.call(AsyncMock(return_value=Result("needs_input", "Missing lamp")))
         self.runner.replied()
         self.sleep.assert_not_called()
         self.runner.reset()
@@ -234,43 +233,59 @@ class Running(unittest.IsolatedAsyncioTestCase):
         self.runner.replied()
         self.sleep.assert_called_once()
 
-    async def test_expired_worker_cannot_start_another_operation(self):
-        entered, release, finished = threading.Event(), threading.Event(), threading.Event()
-        send = Mock()
+    async def test_talking_over_jarvis_stops_a_tool_where_it_waits(self):
+        waiting, send = asyncio.Event(), Mock()
 
-        def worker(*args):
-            entered.set()
-            try:
-                release.wait(2)
-                send(timeout=deadline.remaining(15))
-            except TimeoutError:
-                pass
-            finally:
-                finished.set()
+        async def slow() -> Result:
+            waiting.set()
+            await asyncio.sleep(5)
+            send()
+            return Result("ok", "Sent.")
 
-        task = asyncio.create_task(self.call(worker))
-        self.assertTrue(await asyncio.to_thread(entered.wait, 1))
+        self.runner.tools = Tools([slow])
+        task = asyncio.create_task(self.call(name="slow"))
+        await asyncio.wait_for(waiting.wait(), 5)
         task.cancel()
         with self.assertRaises(asyncio.CancelledError):
             await task
-        release.set()
-        self.assertTrue(await asyncio.to_thread(finished.wait, 1))
         send.assert_not_called()
 
-    def test_substeps_share_one_deadline(self):
-        with patch.object(deadline, "time") as clock:
-            clock.monotonic.return_value = 100
-            with deadline.tool_budget():
-                self.assertLess(deadline.remaining(60), deadline.TIMEOUT)
-                clock.monotonic.return_value += deadline.TIMEOUT - 3
-                self.assertEqual(deadline.remaining(15), 2)
-                clock.monotonic.return_value += 3
-                with self.assertRaises(TimeoutError):
-                    deadline.remaining(15)
-            self.assertEqual(deadline.remaining(15), 15)
+    async def test_steps_share_one_time_limit(self):
+        done = []
+
+        async def slow() -> Result:
+            for step in range(100):
+                async with asyncio.timeout(1):  # each is quick enough by itself
+                    await asyncio.sleep(0.03)
+                done.append(step)
+            return Result("ok", "Done.")
+
+        self.runner.tools = Tools([slow])
+        with patch.object(runner, "TIMEOUT", 1.1):  # a second less for the tool
+            result = await self.call(name="slow")
+        self.assertEqual(result.args[0]["status"], "unknown")
+        self.assertIn("Do not retry", result.args[0]["detail"])
+        self.assertLess(len(done), 10)
+
+    async def test_a_tool_can_be_plain_or_async(self):
+        def plain(sides: int) -> Result:
+            return Result("data", f"{sides}")
+
+        async def waits(sides: int) -> Result:
+            return Result("data", f"{sides}")
+
+        async def wrong():
+            return "a string"
+
+        tools = Tools([plain, waits, wrong])
+        for name in ("plain", "waits"):
+            self.assertEqual((await tools.run(name, {"sides": 6})).detail, "6")
+            self.assertIn("Invalid", (await tools.run(name, {"sides": "6"})).detail)
+        with self.assertRaises(TypeError):
+            await tools.run("wrong", {})
 
     async def test_limit_allows_a_summary_but_stops_additional_calls(self):
-        run = Mock(return_value=Result("data", "Query result"))
+        run = AsyncMock(return_value=Result("data", "Query result"))
         choice = self.context.tool_choice
         for _ in range(runner.CALLS):
             result = await self.call(run)
@@ -285,7 +300,7 @@ class Running(unittest.IsolatedAsyncioTestCase):
     async def test_errors_go_to_the_model_and_uncertain_actions_are_not_retried(self):
         for error in (TimeoutError(), AttributeError("no such lamp")):
             self.runner.reset()
-            run = Mock(side_effect=error)
+            run = AsyncMock(side_effect=error)
             result = await self.call(run)
             self.assertEqual(result.args[0]["status"], "unknown")
             self.assertEqual(result.kwargs, {})
@@ -317,7 +332,7 @@ class Replies(unittest.IsolatedAsyncioTestCase):
 
         def lamp(lamp: str, power: str) -> Result:
             change(lamp, power)
-            return Result("sent", "All lights sent.")
+            return Result("ok", "All lights off.")
 
         tools = Tools([lamp, standby.standby])
         sleep = Mock()
@@ -364,8 +379,45 @@ class Replies(unittest.IsolatedAsyncioTestCase):
         sleep.assert_called_once()
         self.assertEqual(llm.get_chat_completions.await_count, 3)
         self.assertNotIn("Lights are off.", str(context.get_messages()))
-        self.assertIn("All lights sent.", str(context.get_messages()))
+        self.assertIn("All lights off.", str(context.get_messages()))
         self.assertNotIn("Goodbye.", str(context.get_messages()))
+
+
+class Interrupting(unittest.IsolatedAsyncioTestCase):
+    async def test_pipecat_stops_one_tool_before_it_starts_the_next(self):
+        # Why the tools need no locks: with run_in_parallel=False, none overlap, even when talked over.
+        context, events = pipeline.LLMContext([{"role": "user", "content": "TV off."}]), []
+
+        async def tool() -> Result:
+            events.append("starts")
+            try:
+                await asyncio.sleep(0.05 if len(events) > 1 else 5)
+                events.append("ends")
+            finally:
+                await asyncio.sleep(0.05)  # as closing a connection takes
+                events.append("cleaned up")
+            return Result("data", "Done.")
+
+        async def stream():
+            call = SimpleNamespace(index=0, id=f"{len(events)}", function=SimpleNamespace(name="tool", arguments="{}"))
+            yield SimpleNamespace(
+                usage=None, model=None, choices=[SimpleNamespace(delta=SimpleNamespace(tool_calls=[call]))]
+            )
+
+        llm = pipeline.OpenAILLMService(api_key="test", run_in_parallel=False)
+        llm.register_function("tool", runner.Runner(Tools([tool]), Mock()).call)
+        llm.get_chat_completions = AsyncMock(side_effect=lambda *_: stream())
+        await run_test(
+            llm,
+            frames_to_send=[
+                LLMContextFrame(context),
+                WaitUntilFrame(lambda: events == ["starts"]),
+                InterruptionFrame(),
+                LLMContextFrame(context),
+                WaitUntilFrame(lambda: len(events) == 5),
+            ],
+        )
+        self.assertEqual(events, ["starts", "cleaned up", "starts", "ends", "cleaned up"])
 
 
 class Prompt(unittest.IsolatedAsyncioTestCase):
@@ -429,6 +481,40 @@ class Speech(unittest.IsolatedAsyncioTestCase):
     async def test_nothing_to_pronounce_is_a_moment_of_silence(self):  # speech ending is what sends him to sleep
         (frame,) = await self.say(Mock(side_effect=ValueError("nothing to say")))
         self.assertFalse(any(frame.audio))
+
+
+class Background(unittest.IsolatedAsyncioTestCase):
+    async def test_work_is_held_until_it_ends(self):
+        voice, go = Mock(loop=asyncio.get_running_loop(), tasks=set()), asyncio.Event()
+        pipeline.Voice.background(voice, go.wait())
+        (task,) = voice.tasks  # asyncio itself could forget it
+        go.set()
+        await task
+        await asyncio.sleep(0)
+        self.assertEqual(voice.tasks, set())
+
+    async def test_stopping_waits_for_what_must_finish(self):
+        voice, done = Mock(loop=asyncio.get_running_loop(), unfinished=set()), []
+
+        async def press():
+            await asyncio.sleep(0.02)
+            done.append("pressed")
+
+        pipeline.Voice.must_finish(voice, press())
+        await pipeline.Voice.finished(voice)
+        self.assertEqual((done, voice.unfinished), (["pressed"], set()))
+        await pipeline.Voice.finished(voice)  # nothing left to wait for
+
+    async def test_its_failure_is_logged(self):
+        async def broken():
+            raise RuntimeError("no")
+
+        voice, logged = Mock(loop=asyncio.get_running_loop(), tasks=set()), []
+        sink = pipeline.logger.add(logged.append)
+        self.addCleanup(pipeline.logger.remove, sink)
+        pipeline.Voice.background(voice, broken())
+        await asyncio.wait(voice.tasks)
+        self.assertIn("background work stopped", logged[0])
 
 
 class Failing(unittest.IsolatedAsyncioTestCase):

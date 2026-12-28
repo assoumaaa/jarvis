@@ -1,20 +1,19 @@
 """Hand work to T3 Code agents through the local `t3` CLI, and follow it until it's done."""
 
+import asyncio
 import json
 import re
 import shutil
-import threading
 import time
-from subprocess import TimeoutExpired
-from typing import Annotated, Literal
+from collections.abc import Callable
+from typing import Annotated, Any, Literal
 
 from loguru import logger
 from pydantic import Field
 from websockets.exceptions import WebSocketException
 
 from .. import store
-from ..agent.deadline import remaining
-from ..agent.registry import Result
+from ..agent.registry import Jarvis, Result
 from . import browser
 from ._cli import clip
 from ._t3 import HOME, cli, destination, directory, interrupt
@@ -25,6 +24,8 @@ WATCH = 15  # seconds between checks on the threads he follows
 WORKING = {"preparing", "queued", "starting", "running", "waiting"}  # "waiting" is for a thread of its own
 ASKING = "waiting for your answer"  # any other state means it's finished, one way or another
 WATCHING = WORKING | {ASKING}
+ERRORS = (OSError, WebSocketException, RuntimeError, json.JSONDecodeError, KeyError)
+UNKNOWN = Result("unknown", "T3 result unknown. Do not retry. Check the chat.")
 RULES = (
     "Dictated to Jarvis. Work directly in this T3 thread. Routing is already done. "
     "Never launch another thread just to relay this request. Work quietly and put results and questions here. "
@@ -40,13 +41,14 @@ RULES = (
 )
 
 
-def available():
+def available() -> bool:
+    """Whether the T3 command is on this Mac."""
     return shutil.which("t3") is not None
 
 
-def status(thread):
-    """(its state, its latest reply, links and all)."""
-    data = cli("show", thread, "--messages", "3")
+async def status(thread: str) -> tuple[str, str]:
+    """The thread's state, and the latest reply in it."""
+    data = await cli("show", thread, "--messages", "3")
     info = data["thread"]
     state = ASKING if info.get("pendingRequestCount") else info["status"]
     latest = [
@@ -57,10 +59,10 @@ def status(thread):
     return state, (data.get("error") or (latest[-1] if latest else "") or "").strip()
 
 
-def named(model):
+def named(model: str) -> tuple[str, str]:
     """The provider and model for a spoken name like "Opus 5.6", or just "Codex", from the catalog T3 keeps."""
 
-    def words(text):
+    def words(text: str) -> list[str]:
         return re.findall(r"[a-z]+|\d+", text.lower())
 
     catalog = json.loads((HOME / "userdata/model-manifest.json").read_text())["manifest"]["providers"]
@@ -78,9 +80,9 @@ def named(model):
     raise ValueError(f"T3 has no model called {model}. It has {current}.")
 
 
-def start(message, model="", project=""):
-    """One launch in the requested project, using its default or a recent model if none was named."""
-    projects, threads = directory()
+async def launch(model: str = "", project: str = "") -> list[str]:
+    """The command that starts a thread in this project, on its default or a recent model if none was named."""
+    projects, threads = await directory()
     target = destination(projects, project)
     choice = ()
 
@@ -94,18 +96,18 @@ def start(message, model="", project=""):
             choice = selection["instanceId"], selection["model"]
 
     flags = ["--provider", choice[0], "--model", choice[1]] if choice else []
-    return cli("start", *flags, "--title", "Jarvis", "--generate-title", target["id"], message=message)["threadId"]
+    return ["start", *flags, "--title", "Jarvis", "--generate-title", target["id"]]
 
 
-def stop(thread):
-    """Check the state before saying the thread stopped."""
-    interrupt(thread)
+async def stop(thread: str) -> str:
+    """Stop a thread, and check its state before saying so."""
+    await interrupt(thread)
     for _ in range(12):  # it takes a second or two
-        state, _ = status(thread)
+        state, _ = await status(thread)
         if state not in WORKING:
             return state
 
-        time.sleep(remaining(0.5))
+        await asyncio.sleep(0.5)
 
     raise RuntimeError(f"T3 took the request, but the thread is still {state}")
 
@@ -113,10 +115,16 @@ def stop(thread):
 class Tasks:
     """The threads Jarvis started or wrote to, followed across restarts so he can say when they finish."""
 
-    def __init__(self):
-        self.lock = threading.Lock()
-        self.uncertain = False
-        self.threads = store.load(SAVED, {})
+    def __init__(self, jarvis: Jarvis) -> None:
+        """Pick up the threads from last time.
+
+        Args:
+            jarvis: Says when work is done, and sees to it that a submission finishes.
+        """
+        self.jarvis = jarvis
+        self.submission: asyncio.Task[Result] | None = None  # the last one, perhaps still under way
+        self.uncertain = False  # T3 never confirmed the last one, so a follow-up could reach the wrong thread
+        self.threads: dict[str, dict[str, Any]] = store.load(SAVED, {})
 
         # Earlier versions saved the latest thread last, without a timestamp.
         if self.threads:
@@ -125,7 +133,8 @@ class Tasks:
                 last["updated"] = (store.STATE / SAVED).stat().st_mtime
                 last["topic"] = last["task"][:200]
 
-    def follow(self, thread, task, read_aloud):
+    def follow(self, thread: str, task: str, read_aloud: bool | None) -> None:
+        """Remember a thread that just took this task, as the one follow-ups go to."""
         self.uncertain = False
         previous = self.threads.pop(thread, {})
         self.threads[thread] = {
@@ -144,7 +153,7 @@ class Tasks:
 
         store.save(SAVED, self.threads)
 
-    def t3(
+    async def t3(
         self,
         action: Literal["list", "show", "start", "send", "stop"],
         text: str = "",
@@ -166,21 +175,25 @@ class Tasks:
         list: recent threads, optionally filtered by project. show: status and reply. stop: interrupt work.
         For send, show and stop omit thread for the last task or pass an id from list.
         Submit once. Never retry automatically. Results and choices stay in T3 unless asked to read them aloud."""
-        # The worker may still be submitting after a voice interruption.
-        if not self.lock.acquire(blocking=False):
+        if self.submission and not self.submission.done():  # one goes on after a voice interruption
             return Result("error", "T3 busy. Nothing sent.")
 
+        self.submission = None
+        submits = action in ("start", "send")
         try:
-            return self._route(action, text, thread, project, read_aloud, model)
-        except (TimeoutExpired, OSError, WebSocketException, RuntimeError, json.JSONDecodeError, KeyError):
-            if action in ("start", "send"):
-                self.uncertain = True
+            return await self._route(action, text, thread, project, read_aloud, model)
+        except ERRORS:
+            self.uncertain |= submits
+            return UNKNOWN
+        except asyncio.CancelledError:
+            if not self.submission:  # else it knows for itself
+                self.uncertain |= submits
 
-            return Result("unknown", "T3 result unknown. Do not retry. Check the chat.")
-        finally:
-            self.lock.release()
+            raise
 
-    def _route(self, action, text, thread, project, read_aloud, model):
+    async def _route(
+        self, action: str, text: str, thread: str, project: str, read_aloud: bool | None, model: str
+    ) -> Result:
         if model and action != "start":
             return Result("error", "Model changes require a new task.")
 
@@ -208,7 +221,7 @@ class Tasks:
             return Result("error", "Keep the task within 2000 characters.")
 
         if action == "list" or (project and action != "start"):
-            projects, recent = directory()
+            projects, recent = await directory()
             if project:
                 target = destination(projects, project)
                 recent = [t for t in recent if t["projectId"] == target["id"]]
@@ -228,24 +241,23 @@ class Tasks:
             )
 
         if action == "show" and thread:
-            state, reply = status(thread)
+            state, reply = await status(thread)
             return Result("data", clip(f"{state}. {reply}"))
 
         if text.strip() and (action == "start" or (action == "send" and thread)):
-            message = f"{RULES}\nRequest: {text}"
             if action == "start":
-                thread = start(message, model, project)
+                command = await launch(model, project)
+            elif (await status(thread))[0] == ASKING:
+                return Result("error", "Please review the pending question in T3. Nothing sent.")
             else:
-                if status(thread)[0] == ASKING:
-                    return Result("error", "Please review the pending question in T3. Nothing sent.")
+                command = ["send", thread]
 
-                cli("send", thread, message=message)
-
-            self.follow(thread, text, read_aloud)
-            return Result("sent", f"Submitted to T3 thread {thread}. Continue via send. Results in chat.")
+            # Talking over Jarvis stops anything up to here, but not this: T3 may already have it.
+            self.submission = self.jarvis.must_finish(self._submit(command, text, read_aloud))
+            return await asyncio.shield(self.submission)
 
         if action == "stop" and thread:
-            state = stop(thread)
+            state = await stop(thread)
             if thread in self.threads:
                 self.threads[thread]["state"] = state  # the user knows: no report
                 store.save(SAVED, self.threads)
@@ -254,13 +266,22 @@ class Tasks:
 
         return Result("error", "Give text for start, a thread for show or stop, or both for send.")
 
-    def check(self):
+    async def _submit(self, command: list[str], text: str, read_aloud: bool | None) -> Result:
+        """Hand T3 the task, once, and follow the thread that took it."""
+        self.uncertain = True  # until T3 says which thread has it
+        try:
+            answer = await cli(*command, message=f"{RULES}\nRequest: {text}")
+            thread = answer["threadId"] if command[0] == "start" else command[1]
+        except ERRORS:
+            return UNKNOWN
+
+        self.follow(thread, text, read_aloud)
+        return Result("sent", f"Submitted to T3 thread {thread}. Continue via send. Results in chat.")
+
+    async def check(self) -> list[str]:
         """Reports on followed threads that just finished or need an answer."""
         reports = []
-        with self.lock:
-            pending = list(self.threads.items())
-
-        for thread, info in pending:
+        for thread, info in list(self.threads.items()):
             if not info.get("read_aloud", False):
                 continue
 
@@ -269,30 +290,32 @@ class Tasks:
                 continue
 
             try:
-                state, reply = status(thread)
+                state, reply = await status(thread)
             except Exception as error:  # T3 is restarting, say: ask again next time
                 logger.warning(f"t3     couldn't check thread: {type(error).__name__}")
                 continue
 
-            with self.lock:
-                if self.threads.get(thread) is not info or before != info["state"] or state == before:
-                    continue
+            # A tool may have changed this one while T3 answered.
+            if self.threads.get(thread) is not info or before != info["state"] or state == before:
+                continue
 
-                info["state"] = state
-                store.save(SAVED, self.threads)
-                if state not in WORKING:
-                    reports.append(f"Task: {info['task']}. State: {state}. {reply[:1500]}")
+            info["state"] = state
+            store.save(SAVED, self.threads)
+            if state not in WORKING:
+                reports.append(f"Task: {info['task']}. State: {state}. {reply[:1500]}")
 
         return reports
 
-    def watch(self, announce):
+    async def watch(self) -> None:
+        """Have finished work reported, for as long as Jarvis runs."""
         while True:
-            time.sleep(WATCH)
-            for report in self.check():
-                announce(report, report=True)
+            await asyncio.sleep(WATCH)
+            for report in await self.check():
+                self.jarvis.announce(report, report=True)
 
 
-def create(jarvis):
-    tasks = Tasks()
-    threading.Thread(target=tasks.watch, args=[jarvis.announce], daemon=True, name="t3").start()
+def create(jarvis: Jarvis) -> Callable:
+    """The tool, following the threads it hands work to."""
+    tasks = Tasks(jarvis)
+    jarvis.background(tasks.watch())
     return tasks.t3
